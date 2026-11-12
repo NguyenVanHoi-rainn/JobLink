@@ -316,6 +316,31 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 30),
         children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFBFDBFE)),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.verified_user_outlined,
+                  color: Color(0xFF2563EB),
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Đăng tin trước, xác minh sau. Tài khoản chưa xác minh được đăng công khai tối đa 1 tin đang hoạt động; hoàn tất xác minh để tăng giới hạn và tạo niềm tin với ứng viên.',
+                    style: TextStyle(height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
           _section(
             title: 'Thông tin công việc',
             children: [

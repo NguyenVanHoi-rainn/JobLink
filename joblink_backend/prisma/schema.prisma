@@ -20,6 +20,7 @@ model User {
   createdConversations Conversation[]       @relation("ConversationCreator")
   employerProfile      EmployerProfile?
   messages             Message[]
+  messageReactions     MessageReaction[]
   notifications        Notification[]
   pushTokens           PushToken[]
   reports              Report[]
@@ -56,22 +57,32 @@ model WorkerProfile {
 }
 
 model EmployerProfile {
-  id                 String             @id @default(uuid()) @db.Uuid
-  userId             String             @unique @map("user_id") @db.Uuid
-  companyName        String             @map("company_name") @db.VarChar(255)
-  description        String?
-  address            String?            @db.VarChar(255)
-  logoUrl            String?            @map("logo_url")
-  businessLicense    String?            @map("business_license") @db.VarChar(255)
-  taxCode            String?            @map("tax_code") @db.VarChar(100)
-  verificationStatus VerificationStatus @default(UNVERIFIED)
-  rejectionReason    String?            @map("rejection_reason")
-  createdAt          DateTime           @default(now()) @map("created_at")
-  updatedAt          DateTime           @updatedAt @map("updated_at")
-  contactName        String?            @map("contact_name") @db.VarChar(150)
-  phone              String?            @db.VarChar(20)
-  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  jobs               Job[]
+  id                            String             @id @default(uuid()) @db.Uuid
+  userId                        String             @unique @map("user_id") @db.Uuid
+  employerType                  EmployerType?      @map("employer_type")
+  companyName                   String             @map("company_name") @db.VarChar(255)
+  description                   String?
+  address                       String?            @db.VarChar(255)
+  logoUrl                       String?            @map("logo_url")
+  businessLicense               String?            @map("business_license") @db.VarChar(255)
+  taxCode                       String?            @map("tax_code") @db.VarChar(100)
+  industry                      String?            @db.VarChar(150)
+  companySize                   String?            @map("company_size") @db.VarChar(50)
+  website                       String?            @db.VarChar(255)
+  verificationStatus            VerificationStatus @default(UNVERIFIED)
+  rejectionReason               String?            @map("rejection_reason")
+  phoneVerifiedAt               DateTime?          @map("phone_verified_at")
+  phoneOtpRequestedAt           DateTime?          @map("phone_otp_requested_at")
+  phoneOtpRequestedFor          String?            @map("phone_otp_requested_for") @db.VarChar(20)
+  identityVerifiedAt            DateTime?          @map("identity_verified_at")
+  identityVerificationSessionId String?            @map("identity_verification_session_id") @db.VarChar(255)
+  taxVerifiedAt                 DateTime?          @map("tax_verified_at")
+  createdAt                     DateTime           @default(now()) @map("created_at")
+  updatedAt                     DateTime           @updatedAt @map("updated_at")
+  contactName                   String?            @map("contact_name") @db.VarChar(150)
+  phone                         String?            @db.VarChar(20)
+  user                          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobs                          Job[]
 
   @@map("employer_profiles")
 }
@@ -221,6 +232,7 @@ model Application {
   worker          WorkerProfile     @relation(fields: [workerId], references: [id], onDelete: Cascade)
   candidateMatch  CandidateMatch?
   workAppointment WorkAppointment?
+  conversation    Conversation?
 
   @@unique([jobId, workerId])
   @@index([jobId])
@@ -258,16 +270,18 @@ model CandidateMatch {
 }
 
 model Conversation {
-  id        String               @id @default(uuid()) @db.Uuid
-  jobId     String?              @map("job_id") @db.Uuid
-  createdBy String               @map("created_by") @db.Uuid
-  type      ConversationType
-  name      String?              @db.VarChar(255)
-  createdAt DateTime             @default(now()) @map("created_at")
-  members   ConversationMember[]
-  creator   User                 @relation("ConversationCreator", fields: [createdBy], references: [id])
-  job       Job?                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  messages  Message[]
+  id            String               @id @default(uuid()) @db.Uuid
+  jobId         String?              @map("job_id") @db.Uuid
+  applicationId String?              @unique @map("application_id") @db.Uuid
+  createdBy     String               @map("created_by") @db.Uuid
+  type          ConversationType
+  name          String?              @db.VarChar(255)
+  createdAt     DateTime             @default(now()) @map("created_at")
+  application   Application?         @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  members       ConversationMember[]
+  creator       User                 @relation("ConversationCreator", fields: [createdBy], references: [id])
+  job           Job?                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  messages      Message[]
 
   @@index([jobId])
   @@index([createdBy])
@@ -290,24 +304,40 @@ model ConversationMember {
 }
 
 model Message {
-  id             String       @id @default(uuid()) @db.Uuid
-  conversationId String       @map("conversation_id") @db.Uuid
-  senderId       String       @map("sender_id") @db.Uuid
-  replyToId      String?      @map("reply_to_id") @db.Uuid
+  id             String            @id @default(uuid()) @db.Uuid
+  conversationId String            @map("conversation_id") @db.Uuid
+  senderId       String            @map("sender_id") @db.Uuid
+  replyToId      String?           @map("reply_to_id") @db.Uuid
   content        String?
-  messageType    MessageType  @default(TEXT) @map("message_type")
-  fileUrl        String?      @map("file_url")
-  sentAt         DateTime     @default(now()) @map("sent_at")
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  replyTo        Message?     @relation("MessageReplies", fields: [replyToId], references: [id])
-  replies        Message[]    @relation("MessageReplies")
-  sender         User         @relation(fields: [senderId], references: [id])
+  messageType    MessageType       @default(TEXT) @map("message_type")
+  fileUrl        String?           @map("file_url")
+  sentAt         DateTime          @default(now()) @map("sent_at")
+  editedAt       DateTime?         @map("edited_at")
+  recalledAt     DateTime?         @map("recalled_at")
+  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  replyTo        Message?          @relation("MessageReplies", fields: [replyToId], references: [id])
+  replies        Message[]         @relation("MessageReplies")
+  reactions      MessageReaction[]
+  sender         User              @relation(fields: [senderId], references: [id])
 
   @@index([conversationId])
   @@index([senderId])
   @@index([sentAt])
   @@index([conversationId, sentAt])
   @@map("messages")
+}
+
+model MessageReaction {
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  emoji     String   @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at")
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
+  @@map("message_reactions")
 }
 
 model WorkAppointment {
@@ -401,6 +431,11 @@ enum VerificationStatus {
   PENDING
   VERIFIED
   REJECTED
+}
+
+enum EmployerType {
+  COMPANY
+  INDIVIDUAL
 }
 
 enum JobStatus {

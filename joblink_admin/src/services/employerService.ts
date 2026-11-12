@@ -1,9 +1,12 @@
 import api from './api';
 
 export const employerService = {
-  getPendingVerifications: async (status?: string) => {
+  getPendingVerifications: async (status?: string, employerType?: string) => {
     const response = await api.get('/admin/employer-verifications', {
-      params: status ? { status } : undefined,
+      params: {
+        ...(status && status !== 'ALL' ? { status } : {}),
+        ...(employerType && employerType !== 'ALL' ? { employerType } : {}),
+      },
     });
     return response.data;
   },
@@ -11,6 +14,13 @@ export const employerService = {
   getVerificationDetail: async (id: string) => {
     const response = await api.get(`/admin/employer-verifications/${id}`);
     return response.data;
+  },
+
+  getVerificationFile: async (id: string) => {
+    const response = await api.get(`/admin/employer-verifications/${id}/file`, {
+      responseType: 'blob',
+    });
+    return response.data as Blob;
   },
 
   approveEmployer: async (id: string) => {

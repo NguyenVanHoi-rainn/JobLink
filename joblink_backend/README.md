@@ -89,6 +89,37 @@ This project is already instrumented. Create a free account at [observe.nestjs.c
 
 The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
 
+## Employer verification providers
+
+Employer accounts support Company and Individual/Household verification. Employers can publish limited listings before verification; verification integrations remain unavailable until their provider settings are configured.
+
+Configure these environment variables on the backend:
+
+| Variables | Purpose |
+| --- | --- |
+| `TAX_LOOKUP_URL`, `TAX_LOOKUP_API_KEY` | Company tax registry lookup |
+| `OTP_PROVIDER_URL`, `OTP_PROVIDER_API_KEY` | Individual phone OTP |
+| `EKYC_PROVIDER_URL`, `EKYC_PROVIDER_API_KEY` | Individual eKYC sessions |
+
+The tax adapter sends a `GET` request to `TAX_LOOKUP_URL?taxCode=<tax-code>` with a Bearer API key. The provider must return JSON in this shape:
+
+```json
+{
+  "taxCode": "0123456789",
+  "companyName": "Example Company",
+  "registeredAddress": "Example address",
+  "status": "ACTIVE"
+}
+```
+
+`status` must be `ACTIVE` or `INACTIVE`. The configured provider should verify that the returned tax code exactly matches the requested code.
+
+The OTP adapter sends `POST` requests to `<OTP_PROVIDER_URL>/send` and `/verify`, with a Bearer API key. The send endpoint receives `{ "phone": "...", "purpose": "employer-verification" }` and returns `{ "accepted": true }`; the verify endpoint receives the phone, code, and purpose and returns `{ "verified": true }`.
+
+The eKYC adapter sends `POST <EKYC_PROVIDER_URL>/sessions` with `{ "reference": "<user-id>", "phone": "..." }`. It expects `{ "sessionId": "...", "redirectUrl": "https://..." }`. Status checks use `GET <EKYC_PROVIDER_URL>/sessions/<sessionId>` and expect `{ "status": "PENDING" }`, `"VERIFIED"`, or `"REJECTED"`.
+
+Provider endpoints must use HTTPS except for localhost during development. Do not configure production secrets in source control. When settings are absent, the API reports the integration as unavailable and does not mark the employer verified.
+
 ## Resources
 
 Check out a few resources that may come in handy when working with NestJS:

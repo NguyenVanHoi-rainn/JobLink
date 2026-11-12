@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import '../../services/auth_service.dart';
 
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key});
+  const RegisterScreen({super.key, this.initialRole = 'WORKER'});
+
+  final String initialRole;
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -13,40 +15,45 @@ class RegisterScreen extends StatefulWidget {
 class _RegisterScreenState extends State<RegisterScreen> {
   final _formKey = GlobalKey<FormState>();
 
+  final _nameController = TextEditingController();
   final _emailController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
   final _authService = AuthService();
 
-  String _role = 'WORKER';
+  late String _role;
+  String _employerType = 'COMPANY';
 
   bool _loading = false;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _agreeTerms = false;
 
-  bool get _hasMinLength =>
-      _passwordController.text.length >= 8;
+  bool get _hasMinLength => _passwordController.text.length >= 8;
 
-  bool get _hasUppercase =>
-      RegExp(r'[A-Z]').hasMatch(_passwordController.text);
+  bool get _hasUppercase => RegExp(r'[A-Z]').hasMatch(_passwordController.text);
 
-  bool get _hasLowercase =>
-      RegExp(r'[a-z]').hasMatch(_passwordController.text);
+  bool get _hasLowercase => RegExp(r'[a-z]').hasMatch(_passwordController.text);
 
-  bool get _hasNumber =>
-      RegExp(r'[0-9]').hasMatch(_passwordController.text);
+  bool get _hasNumber => RegExp(r'[0-9]').hasMatch(_passwordController.text);
 
   bool get _hasSpecial =>
       RegExp(r'[^A-Za-z0-9]').hasMatch(_passwordController.text);
 
   bool get _isStrongPassword =>
       _hasMinLength &&
-          _hasUppercase &&
-          _hasLowercase &&
-          _hasNumber &&
-          _hasSpecial;
+      _hasUppercase &&
+      _hasLowercase &&
+      _hasNumber &&
+      _hasSpecial;
+
+  @override
+  void initState() {
+    super.initState();
+    _role = widget.initialRole;
+  }
 
   Future<void> _register() async {
     FocusScope.of(context).unfocus();
@@ -56,10 +63,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     if (!_agreeTerms) {
-      _showMessage(
-        'Bạn cần đồng ý với Điều khoản sử dụng.',
-        isError: true,
-      );
+      _showMessage('Bạn cần đồng ý với Điều khoản sử dụng.', isError: true);
       return;
     }
 
@@ -72,15 +76,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
         email: _emailController.text,
         password: _passwordController.text,
         role: _role,
+        name: _nameController.text,
+        phone: _role == 'EMPLOYER' ? _phoneController.text : null,
+        employerType: _employerType,
       );
 
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Đăng ký thành công. Hãy đăng nhập.',
-          ),
+          content: Text('Đăng ký thành công. Hãy đăng nhập.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -101,15 +106,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         }
       }
 
-      _showMessage(
-        message ?? 'Đăng ký thất bại',
-        isError: true,
-      );
+      _showMessage(message ?? 'Đăng ký thất bại', isError: true);
     } catch (_) {
-      _showMessage(
-        'Không thể kết nối đến máy chủ',
-        isError: true,
-      );
+      _showMessage('Không thể kết nối đến máy chủ', isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -119,10 +118,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
-  void _showMessage(
-      String message, {
-        bool isError = false,
-      }) {
+  void _showMessage(String message, {bool isError = false}) {
     if (!mounted) return;
 
     ScaffoldMessenger.of(context)
@@ -139,6 +135,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   void dispose() {
     _emailController.dispose();
+    _nameController.dispose();
+    _phoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
 
@@ -157,19 +155,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
         elevation: 0,
         title: const Text(
           'Tạo tài khoản',
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-          ),
+          style: TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(
-            24,
-            12,
-            24,
-            32,
-          ),
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -194,10 +185,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const Text(
                 'Bạn là',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
               ),
 
               const SizedBox(height: 12),
@@ -234,6 +222,47 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ],
               ),
 
+              if (_role == 'EMPLOYER') ...[
+                const SizedBox(height: 18),
+                const Text(
+                  'Loại hình nhà tuyển dụng',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Doanh nghiệp / Cửa hàng'),
+                      avatar: const Icon(Icons.storefront_outlined, size: 18),
+                      selected: _employerType == 'COMPANY',
+                      onSelected: (_) {
+                        setState(() => _employerType = 'COMPANY');
+                      },
+                    ),
+                    ChoiceChip(
+                      label: const Text('Cá nhân / Hộ gia đình'),
+                      avatar: const Icon(
+                        Icons.person_outline_rounded,
+                        size: 18,
+                      ),
+                      selected: _employerType == 'INDIVIDUAL',
+                      onSelected: (_) {
+                        setState(() => _employerType = 'INDIVIDUAL');
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _employerType == 'COMPANY'
+                      ? 'Có thể đối chiếu mã số thuế và gửi giấy phép kinh doanh để nhận tích xanh.'
+                      : 'Phù hợp tuyển gia sư, việc nhà, phụ bếp hoặc công việc tự do.',
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                ),
+              ],
+
               const SizedBox(height: 24),
 
               Container(
@@ -253,6 +282,59 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   key: _formKey,
                   child: Column(
                     children: [
+                      TextFormField(
+                        controller: _nameController,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        decoration: _inputDecoration(
+                          label: _role == 'WORKER'
+                              ? 'Họ và tên'
+                              : _employerType == 'COMPANY'
+                              ? 'Tên doanh nghiệp / cửa hàng'
+                              : 'Họ tên cá nhân / hộ gia đình',
+                          hint:
+                              _role == 'EMPLOYER' && _employerType == 'COMPANY'
+                              ? 'Ví dụ: Cửa hàng ABC'
+                              : 'Nhập tên hiển thị',
+                          icon:
+                              _employerType == 'COMPANY' && _role == 'EMPLOYER'
+                              ? Icons.storefront_outlined
+                              : Icons.badge_outlined,
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Vui lòng nhập tên';
+                          }
+                          return null;
+                        },
+                      ),
+                      if (_role == 'EMPLOYER') ...[
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: _phoneController,
+                          keyboardType: TextInputType.phone,
+                          textInputAction: TextInputAction.next,
+                          decoration: _inputDecoration(
+                            label: 'Số điện thoại liên hệ',
+                            hint: '09xxxxxxxx',
+                            icon: Icons.phone_outlined,
+                          ),
+                          validator: (value) {
+                            final phone = value?.trim() ?? '';
+                            if (_role == 'EMPLOYER' && phone.isEmpty) {
+                              return 'Vui lòng nhập số điện thoại';
+                            }
+                            if (phone.isNotEmpty &&
+                                !RegExp(
+                                  r'^(?:\+84|0)\d{9,10}$',
+                                ).hasMatch(phone)) {
+                              return 'Số điện thoại chưa đúng định dạng';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 16),
                       TextFormField(
                         controller: _emailController,
                         keyboardType: TextInputType.emailAddress,
@@ -290,25 +372,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         onChanged: (_) {
                           setState(() {});
                         },
-                        decoration: _inputDecoration(
-                          label: 'Mật khẩu',
-                          hint: 'Tạo mật khẩu',
-                          icon: Icons.lock_outline_rounded,
-                        ).copyWith(
-                          suffixIcon: IconButton(
-                            onPressed: () {
-                              setState(() {
-                                _obscurePassword =
-                                !_obscurePassword;
-                              });
-                            },
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
+                        decoration:
+                            _inputDecoration(
+                              label: 'Mật khẩu',
+                              hint: 'Tạo mật khẩu',
+                              icon: Icons.lock_outline_rounded,
+                            ).copyWith(
+                              suffixIcon: IconButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _obscurePassword = !_obscurePassword;
+                                  });
+                                },
+                                icon: Icon(
+                                  _obscurePassword
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
                         validator: (value) {
                           if (value == null || value.isEmpty) {
                             return 'Vui lòng nhập mật khẩu';
@@ -329,8 +411,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         text: 'Ít nhất 8 ký tự',
                       ),
                       _PasswordRequirement(
-                        valid: _hasUppercase &&
-                            _hasLowercase,
+                        valid: _hasUppercase && _hasLowercase,
                         text: 'Có chữ hoa và chữ thường',
                       ),
                       _PasswordRequirement(
@@ -348,25 +429,26 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         controller: _confirmPasswordController,
                         obscureText: _obscureConfirmPassword,
                         textInputAction: TextInputAction.done,
-                        decoration: _inputDecoration(
-                          label: 'Xác nhận mật khẩu',
-                          hint: 'Nhập lại mật khẩu',
-                          icon: Icons.lock_reset_rounded,
-                        ).copyWith(
-                          suffixIcon: IconButton(
-                            onPressed: () {
-                              setState(() {
-                                _obscureConfirmPassword =
-                                !_obscureConfirmPassword;
-                              });
-                            },
-                            icon: Icon(
-                              _obscureConfirmPassword
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
+                        decoration:
+                            _inputDecoration(
+                              label: 'Xác nhận mật khẩu',
+                              hint: 'Nhập lại mật khẩu',
+                              icon: Icons.lock_reset_rounded,
+                            ).copyWith(
+                              suffixIcon: IconButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _obscureConfirmPassword =
+                                        !_obscureConfirmPassword;
+                                  });
+                                },
+                                icon: Icon(
+                                  _obscureConfirmPassword
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
                         validator: (value) {
                           if (value == null || value.isEmpty) {
                             return 'Vui lòng xác nhận mật khẩu';
@@ -385,8 +467,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       CheckboxListTile(
                         value: _agreeTerms,
                         contentPadding: EdgeInsets.zero,
-                        controlAffinity:
-                        ListTileControlAffinity.leading,
+                        controlAffinity: ListTileControlAffinity.leading,
                         onChanged: (value) {
                           setState(() {
                             _agreeTerms = value ?? false;
@@ -403,14 +484,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              TextSpan(
-                                text: ' và Chính sách bảo mật.',
-                              ),
+                              TextSpan(text: ' và Chính sách bảo mật.'),
                             ],
                           ),
-                          style: TextStyle(
-                            fontSize: 13,
-                          ),
+                          style: TextStyle(fontSize: 13),
                         ),
                       ),
 
@@ -420,34 +497,31 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         width: double.infinity,
                         height: 54,
                         child: FilledButton(
-                          onPressed:
-                          _loading ? null : _register,
+                          onPressed: _loading ? null : _register,
                           style: FilledButton.styleFrom(
                             backgroundColor: primaryColor,
                             shape: RoundedRectangleBorder(
-                              borderRadius:
-                              BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(14),
                             ),
                           ),
                           child: _loading
                               ? const SizedBox(
-                            width: 23,
-                            height: 23,
-                            child:
-                            CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
-                            ),
-                          )
+                                  width: 23,
+                                  height: 23,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
+                                  ),
+                                )
                               : Text(
-                            _role == 'WORKER'
-                                ? 'Tạo tài khoản người tìm việc'
-                                : 'Tạo tài khoản nhà tuyển dụng',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                                  _role == 'WORKER'
+                                      ? 'Tạo tài khoản người tìm việc'
+                                      : 'Tạo tài khoản nhà tuyển dụng',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                         ),
                       ),
                     ],
@@ -462,21 +536,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 children: [
                   Text(
                     'Đã có tài khoản?',
-                    style: TextStyle(
-                      color: Colors.grey.shade700,
-                    ),
+                    style: TextStyle(color: Colors.grey.shade700),
                   ),
                   TextButton(
                     onPressed: _loading
                         ? null
                         : () {
-                      Navigator.pop(context);
-                    },
+                            Navigator.pop(context);
+                          },
                     child: const Text(
                       'Đăng nhập',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],
@@ -505,22 +575,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(
-          color: Colors.grey.shade200,
-        ),
+        borderSide: BorderSide(color: Colors.grey.shade200),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(
-          color: Color(0xFF2563EB),
-          width: 1.5,
-        ),
+        borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(
-          color: Colors.red,
-        ),
+        borderSide: const BorderSide(color: Colors.red),
       ),
     );
   }
@@ -552,14 +615,10 @@ class _RoleCard extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: selected
-              ? primaryColor.withValues(alpha: 0.08)
-              : Colors.white,
+          color: selected ? primaryColor.withValues(alpha: 0.08) : Colors.white,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: selected
-                ? primaryColor
-                : Colors.grey.shade300,
+            color: selected ? primaryColor : Colors.grey.shade300,
             width: selected ? 1.6 : 1,
           ),
         ),
@@ -568,9 +627,7 @@ class _RoleCard extends StatelessWidget {
             Icon(
               icon,
               size: 30,
-              color: selected
-                  ? primaryColor
-                  : Colors.grey.shade600,
+              color: selected ? primaryColor : Colors.grey.shade600,
             ),
             const SizedBox(height: 10),
             Text(
@@ -578,19 +635,14 @@ class _RoleCard extends StatelessWidget {
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontWeight: FontWeight.w700,
-                color: selected
-                    ? primaryColor
-                    : Colors.black87,
+                color: selected ? primaryColor : Colors.black87,
               ),
             ),
             const SizedBox(height: 4),
             Text(
               subtitle,
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11,
-                color: Colors.grey.shade600,
-              ),
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
             ),
           ],
         ),
@@ -600,10 +652,7 @@ class _RoleCard extends StatelessWidget {
 }
 
 class _PasswordRequirement extends StatelessWidget {
-  const _PasswordRequirement({
-    required this.valid,
-    required this.text,
-  });
+  const _PasswordRequirement({required this.valid, required this.text});
 
   final bool valid;
   final String text;
@@ -611,9 +660,7 @@ class _PasswordRequirement extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(
-        bottom: 5,
-      ),
+      padding: const EdgeInsets.only(bottom: 5),
       child: Row(
         children: [
           Icon(
@@ -621,18 +668,14 @@ class _PasswordRequirement extends StatelessWidget {
                 ? Icons.check_circle_rounded
                 : Icons.radio_button_unchecked_rounded,
             size: 16,
-            color: valid
-                ? Colors.green
-                : Colors.grey.shade400,
+            color: valid ? Colors.green : Colors.grey.shade400,
           ),
           const SizedBox(width: 7),
           Text(
             text,
             style: TextStyle(
               fontSize: 12,
-              color: valid
-                  ? Colors.green.shade700
-                  : Colors.grey.shade600,
+              color: valid ? Colors.green.shade700 : Colors.grey.shade600,
             ),
           ),
         ],

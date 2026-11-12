@@ -38,6 +38,7 @@ class ChatSocketService {
     required void Function(
         ChatMessage message,
         ) onMessage,
+    void Function(ChatMessage message)? onMessageUpdated,
     void Function(
         String userId,
         DateTime lastReadAt,
@@ -153,6 +154,23 @@ class ChatSocketService {
           }
 
           onMessage(message);
+        } catch (error) {
+          onError?.call(error);
+        }
+      },
+    );
+
+    socket.on(
+      'messageUpdated',
+      (data) {
+        try {
+          if (data is! Map) return;
+          final message = ChatMessage.fromJson(
+            Map<String, dynamic>.from(data),
+          );
+          if (message.conversationId == conversationId) {
+            onMessageUpdated?.call(message);
+          }
         } catch (error) {
           onError?.call(error);
         }

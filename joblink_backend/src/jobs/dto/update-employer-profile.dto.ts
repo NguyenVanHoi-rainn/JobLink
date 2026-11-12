@@ -1,11 +1,20 @@
 import {
+  IsEnum,
   IsNotEmpty,
   IsOptional,
+  IsPhoneNumber,
   IsString,
   MaxLength,
+  IsUrl,
+  ValidateIf,
 } from 'class-validator';
+import { EmployerType } from '../../generated/prisma/client.js';
 
 export class UpdateEmployerProfileDto {
+  @ValidateIf((_, value: EmployerType | null | undefined) => value !== undefined)
+  @IsEnum(EmployerType)
+  employerType?: EmployerType;
+
   @IsOptional()
   @IsString()
   @IsNotEmpty()
@@ -20,6 +29,7 @@ export class UpdateEmployerProfileDto {
   @IsOptional()
   @IsString()
   @MaxLength(20)
+  @IsPhoneNumber('VN')
   phone?: string;
 
   @IsOptional()
@@ -32,16 +42,29 @@ export class UpdateEmployerProfileDto {
   address?: string;
 
   @IsOptional()
+  @ValidateIf((_, value: string | null | undefined) => value !== '')
   @IsString()
+  @IsUrl()
   logoUrl?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  businessLicense?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(100)
   taxCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  industry?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  companySize?: string;
+
+  @IsOptional()
+  @ValidateIf((_, value: string | null | undefined) => value !== '')
+  @IsUrl({ require_protocol: true })
+  @MaxLength(255)
+  website?: string;
 }

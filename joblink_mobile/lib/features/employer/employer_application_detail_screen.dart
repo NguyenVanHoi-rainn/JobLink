@@ -2,8 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../models/chat_conversation.dart';
 import '../../services/employer_application_service.dart';
+import '../../services/chat_service.dart';
 import '../worker/chat_screen.dart';
 
 class EmployerApplicationDetailScreen extends StatefulWidget {
@@ -29,6 +29,7 @@ class _EmployerApplicationDetailScreenState
   Map<String, dynamic>? _application;
   bool _loading = true;
   bool _updatingStatus = false;
+  bool _openingChat = false;
   String? _error;
 
   @override
@@ -86,12 +87,16 @@ class _EmployerApplicationDetailScreenState
     }
   }
 
-  Future<void> _startChat(String targetUserId) async {
+  Future<void> _startChat() async {
+    if (_openingChat) return;
+    setState(() => _openingChat = true);
+
     try {
-      final conversationData = await _service.createPrivateChat(targetUserId);
+      final conversation = await ChatService().createApplicationConversation(
+        widget.applicationId,
+      );
       if (!mounted) return;
 
-      final conversation = ChatConversation.fromJson(conversationData);
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ChatScreen(conversation: conversation),
@@ -99,6 +104,8 @@ class _EmployerApplicationDetailScreenState
       );
     } on DioException catch (e) {
       _showMessage(_dioMessage(e) ?? 'Không thể mở cuộc trò chuyện');
+    } finally {
+      if (mounted) setState(() => _openingChat = false);
     }
   }
 
@@ -162,277 +169,359 @@ class _EmployerApplicationDetailScreenState
           ? const Center(child: CircularProgressIndicator())
           : _error != null
           ? Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_error!),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: _load,
-              child: const Text('Thử lại'),
-            ),
-          ],
-        ),
-      )
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(_error!),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: _load,
+                    child: const Text('Thử lại'),
+                  ),
+                ],
+              ),
+            )
           : ListView(
-        padding: const EdgeInsets.fromLTRB(18, 18, 18, 100),
-        children: [
-          // Card thông tin ứng viên
-          _card(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 100),
               children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 28,
-                      backgroundColor: _primary.withValues(alpha: 0.1),
-                      child: const Icon(
-                        Icons.person_rounded,
-                        color: _primary,
-                        size: 32,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                // Card thông tin ứng viên
+                _card(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Text(
-                            fullName,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
+                          CircleAvatar(
+                            radius: 28,
+                            backgroundColor: _primary.withValues(alpha: 0.1),
+                            child: const Icon(
+                              Icons.person_rounded,
+                              color: _primary,
+                              size: 32,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            email,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.grey.shade600,
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  fullName,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  email,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                                if (phone != null && phone.isNotEmpty)
+                                  Text(
+                                    phone,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: Colors.grey.shade700,
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-                          if (phone != null && phone.isNotEmpty)
-                            Text(
-                              phone,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Colors.grey.shade700,
-                              ),
-                            ),
                         ],
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    _statusBadge(status),
-                    const Spacer(),
-                    if (user?['id'] != null)
-                      OutlinedButton.icon(
-                        onPressed: () => _startChat(user!['id'].toString()),
-                        icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                        label: const Text('Nhắn tin'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: _primary,
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 16),
-
-          // Card AI Match
-          if (score != null) ...[
-            _card(
-              borderColor: _aiColor.withValues(alpha: 0.3),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.auto_awesome_rounded, color: _aiColor),
-                      const SizedBox(width: 8),
-                      const Text(
-                        'Đánh giá AI Candidate Matching',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: _aiColor,
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: _aiColor.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '$score%',
-                          style: const TextStyle(
-                            color: _aiColor,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 16,
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          _statusBadge(status),
+                          const Spacer(),
+                          OutlinedButton.icon(
+                            onPressed: _openingChat ? null : _startChat,
+                            icon: _openingChat
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 18,
+                                  ),
+                            label: const Text('Nhắn tin'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: _primary,
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Chi tiết phân tích:',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 8),
-                  if (reasons.isEmpty)
-                    const Text('Hồ sơ đáp ứng các tiêu chuẩn cơ bản.')
-                  else
-                    ...reasons.map((r) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: _aiColor)),
-                          Expanded(child: Text(r.toString(), style: const TextStyle(height: 1.35))),
-                        ],
-                      ),
-                    )),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Lời nhắn & Vị trí
-          _card(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Thông tin bổ sung',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
-                const SizedBox(height: 12),
-                if (searchArea != null && searchArea.isNotEmpty) ...[
-                  _infoRow(Icons.location_on_outlined, 'Khu vực mong muốn', searchArea),
-                  const SizedBox(height: 10),
-                ],
-                if (bio != null && bio.isNotEmpty) ...[
-                  _infoRow(Icons.info_outline, 'Giới thiệu bản thân', bio),
-                  const SizedBox(height: 10),
-                ],
-                if (note != null && note.isNotEmpty)
-                  _infoRow(Icons.chat_outlined, 'Lời nhắn ứng tuyển', note),
-              ],
-            ),
-          ),
 
-          const SizedBox(height: 16),
+                const SizedBox(height: 16),
 
-          // Kỹ năng
-          if (skills.isNotEmpty) ...[
-            _card(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Kỹ năng của ứng viên',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: skills.map((s) {
-                      final skillMap = s['skill'] as Map<String, dynamic>?;
-                      final name = skillMap?['name']?.toString() ?? 'Kỹ năng';
-                      return Chip(label: Text(name));
-                    }).toList(),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Ca làm rảnh
-          if (availabilities.isNotEmpty) ...[
-            _card(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Thời gian có thể làm việc',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 12),
-                  ...availabilities.map((a) {
-                    final day = _dayString(a['dayOfWeek']?.toString() ?? '');
-                    final start = _formatTime(a['startTime']);
-                    final end = _formatTime(a['endTime']);
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.access_time_rounded, size: 16, color: Colors.grey),
-                          const SizedBox(width: 8),
-                          Text('$day: ', style: const TextStyle(fontWeight: FontWeight.w700)),
-                          Text('$start - $end'),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // File CV đính kèm
-          if (cvUrl != null)
-            _card(
-              child: Row(
-                children: [
-                  const Icon(Icons.picture_as_pdf_rounded, color: Colors.red, size: 36),
-                  const SizedBox(width: 12),
-                  Expanded(
+                // Card AI Match
+                if (score != null) ...[
+                  _card(
+                    borderColor: _aiColor.withValues(alpha: 0.3),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          cvName ?? 'CV Ứng viên',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.auto_awesome_rounded,
+                              color: _aiColor,
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'Đánh giá AI Candidate Matching',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: _aiColor,
+                              ),
+                            ),
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _aiColor.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '$score%',
+                                style: const TextStyle(
+                                  color: _aiColor,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        const Text('Định dạng PDF đính kèm', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Chi tiết phân tích:',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (reasons.isEmpty)
+                          const Text('Hồ sơ đáp ứng các tiêu chuẩn cơ bản.')
+                        else
+                          ...reasons.map(
+                            (r) => Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    '• ',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: _aiColor,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      r.toString(),
+                                      style: const TextStyle(height: 1.35),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                  FilledButton.tonal(
-                    onPressed: () async {
-                      final fullUrl = _service.resolveFileUrl(cvUrl);
-                      final uri = Uri.parse(fullUrl);
-                      if (await canLaunchUrl(uri)) {
-                        await launchUrl(uri, mode: LaunchMode.externalApplication);
-                      } else {
-                        _showMessage('Không thể mở file CV');
-                      }
-                    },
-                    child: const Text('Xem CV'),
-                  ),
+                  const SizedBox(height: 16),
                 ],
-              ),
+
+                // Lời nhắn & Vị trí
+                _card(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Thông tin bổ sung',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (searchArea != null && searchArea.isNotEmpty) ...[
+                        _infoRow(
+                          Icons.location_on_outlined,
+                          'Khu vực mong muốn',
+                          searchArea,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (bio != null && bio.isNotEmpty) ...[
+                        _infoRow(
+                          Icons.info_outline,
+                          'Giới thiệu bản thân',
+                          bio,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (note != null && note.isNotEmpty)
+                        _infoRow(
+                          Icons.chat_outlined,
+                          'Lời nhắn ứng tuyển',
+                          note,
+                        ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                // Kỹ năng
+                if (skills.isNotEmpty) ...[
+                  _card(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Kỹ năng của ứng viên',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: skills.map((s) {
+                            final skillMap =
+                                s['skill'] as Map<String, dynamic>?;
+                            final name =
+                                skillMap?['name']?.toString() ?? 'Kỹ năng';
+                            return Chip(label: Text(name));
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
+                // Ca làm rảnh
+                if (availabilities.isNotEmpty) ...[
+                  _card(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Thời gian có thể làm việc',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ...availabilities.map((a) {
+                          final day = _dayString(
+                            a['dayOfWeek']?.toString() ?? '',
+                          );
+                          final start = _formatTime(a['startTime']);
+                          final end = _formatTime(a['endTime']);
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.access_time_rounded,
+                                  size: 16,
+                                  color: Colors.grey,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '$day: ',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text('$start - $end'),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
+                // File CV đính kèm
+                if (cvUrl != null)
+                  _card(
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.picture_as_pdf_rounded,
+                          color: Colors.red,
+                          size: 36,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                cvName ?? 'CV Ứng viên',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const Text(
+                                'Định dạng PDF đính kèm',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        FilledButton.tonal(
+                          onPressed: () async {
+                            final fullUrl = _service.resolveFileUrl(cvUrl);
+                            final uri = Uri.parse(fullUrl);
+                            if (await canLaunchUrl(uri)) {
+                              await launchUrl(
+                                uri,
+                                mode: LaunchMode.externalApplication,
+                              );
+                            } else {
+                              _showMessage('Không thể mở file CV');
+                            }
+                          },
+                          child: const Text('Xem CV'),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
       bottomNavigationBar: SafeArea(
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -534,7 +623,10 @@ class _EmployerApplicationDetailScreenState
           children: [
             Icon(icon, size: 16, color: Colors.grey),
             const SizedBox(width: 6),
-            Text(label, style: const TextStyle(fontSize: 12.5, color: Colors.grey)),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 12.5, color: Colors.grey),
+            ),
           ],
         ),
         const SizedBox(height: 4),
@@ -560,21 +652,33 @@ class _EmployerApplicationDetailScreenState
       ),
       child: Text(
         label,
-        style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.w700,
+          fontSize: 12,
+        ),
       ),
     );
   }
 
   String _dayString(String day) {
     switch (day) {
-      case 'MONDAY': return 'Thứ 2';
-      case 'TUESDAY': return 'Thứ 3';
-      case 'WEDNESDAY': return 'Thứ 4';
-      case 'THURSDAY': return 'Thứ 5';
-      case 'FRIDAY': return 'Thứ 6';
-      case 'SATURDAY': return 'Thứ 7';
-      case 'SUNDAY': return 'Chủ nhật';
-      default: return day;
+      case 'MONDAY':
+        return 'Thứ 2';
+      case 'TUESDAY':
+        return 'Thứ 3';
+      case 'WEDNESDAY':
+        return 'Thứ 4';
+      case 'THURSDAY':
+        return 'Thứ 5';
+      case 'FRIDAY':
+        return 'Thứ 6';
+      case 'SATURDAY':
+        return 'Thứ 7';
+      case 'SUNDAY':
+        return 'Chủ nhật';
+      default:
+        return day;
     }
   }
 

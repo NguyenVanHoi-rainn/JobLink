@@ -4,9 +4,17 @@ import 'package:flutter/material.dart';
 
 import '../../models/worker_profile.dart';
 import '../../services/worker_profile_service.dart';
+import '../auth/auth_prompt.dart';
 
 class WorkerProfileScreen extends StatefulWidget {
-  const WorkerProfileScreen({super.key});
+  const WorkerProfileScreen({
+    super.key,
+    this.guestMode = false,
+    this.onSwitchToEmployer,
+  });
+
+  final bool guestMode;
+  final VoidCallback? onSwitchToEmployer;
 
   @override
   State<WorkerProfileScreen> createState() => _WorkerProfileScreenState();
@@ -58,7 +66,9 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   void initState() {
     super.initState();
 
-    _loadData();
+    if (!widget.guestMode) {
+      _loadData();
+    }
   }
 
   @override
@@ -340,6 +350,10 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.guestMode) {
+      return _buildGuestAccount();
+    }
+
     return SafeArea(
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FB),
@@ -370,6 +384,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           _buildHeader(profile),
 
           const SizedBox(height: 18),
+
+          if (widget.onSwitchToEmployer != null) ...[
+            _buildSwitchToEmployerButton(),
+            const SizedBox(height: 18),
+          ],
 
           _buildAiCard(profile),
 
@@ -745,6 +764,115 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           const SizedBox(height: 18),
 
           _buildCvSection(profile),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGuestAccount() {
+    return SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 32, 20, 40),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFFE7ECF3)),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  width: 76,
+                  height: 76,
+                  decoration: BoxDecoration(
+                    color: primaryColor.withValues(alpha: 0.09),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.person_outline_rounded,
+                    color: primaryColor,
+                    size: 38,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Bạn đang dùng JobLink với tư cách khách',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Bạn có thể duyệt và tìm việc ngay. Đăng nhập khi muốn ứng tuyển, lưu việc, chat hoặc quản lý hồ sơ.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey.shade600, height: 1.45),
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () => AuthPrompt.show(
+                      context,
+                      action: 'tiếp tục với tài khoản Worker',
+                    ),
+                    icon: const Icon(Icons.login_rounded),
+                    label: const Text('Đăng nhập / Đăng ký Worker'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          _buildSwitchToEmployerButton(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSwitchToEmployerButton() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE7ECF3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.storefront_outlined, color: primaryColor),
+              SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  'Bạn muốn tuyển dụng?',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Đăng nhập tài khoản Nhà tuyển dụng hoặc đăng ký tài khoản Employer mới.',
+            style: TextStyle(color: Colors.grey.shade600, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed:
+                  widget.onSwitchToEmployer ??
+                  () => AuthPrompt.show(
+                    context,
+                    action: 'tiếp tục',
+                    role: 'EMPLOYER',
+                  ),
+              icon: const Icon(Icons.swap_horiz_rounded),
+              label: const Text('Chuyển sang Nhà tuyển dụng'),
+            ),
+          ),
         ],
       ),
     );

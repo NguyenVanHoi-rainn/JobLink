@@ -8,7 +8,10 @@ import * as bcrypt from 'bcrypt';
 
 import { PrismaService } from '../prisma/prisma.service.js';
 import { LoginDto } from './dto/login.dto.js';
-import { RegisterDto, RegisterRole } from './dto/register.dto.js';
+import {
+  RegisterDto,
+  RegisterRole,
+} from './dto/register.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -29,6 +32,15 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
+
+    if (
+      dto.role === RegisterRole.EMPLOYER &&
+      !dto.employerType
+    ) {
+      throw new ConflictException(
+        'Vui lòng chọn loại nhà tuyển dụng',
+      );
+    }
 
     const user = await this.prisma.$transaction(async (tx) => {
       const createdUser = await tx.user.create({
@@ -53,6 +65,9 @@ export class AuthService {
           data: {
             userId: createdUser.id,
             companyName: dto.name,
+            contactName: dto.name,
+            phone: dto.phone?.trim() || null,
+            employerType: dto.employerType,
           },
         });
       }
@@ -86,9 +101,7 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new UnauthorizedException(
-        'Email hoặc mật khẩu không đúng',
-      );
+      throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
     }
 
     if (!user.passwordHash) {
@@ -97,16 +110,13 @@ export class AuthService {
       );
     }
 
-    const passwordMatched =
-      await bcrypt.compare(
-        dto.password,
-        user.passwordHash,
-      );
+    const passwordMatched = await bcrypt.compare(
+      dto.password,
+      user.passwordHash,
+    );
 
     if (!passwordMatched) {
-      throw new UnauthorizedException(
-        'Email hoặc mật khẩu không đúng',
-      );
+      throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
     }
     if (user.status === 'LOCKED') {
       throw new UnauthorizedException('Tài khoản đã bị khóa');
@@ -130,11 +140,7 @@ export class AuthService {
     };
   }
 
-  private async generateToken(
-    userId: string,
-    email: string,
-    role: string,
-  ) {
+  private async generateToken(userId: string, email: string, role: string) {
     return this.jwtService.signAsync({
       sub: userId,
       email,

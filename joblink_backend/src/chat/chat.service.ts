@@ -13,6 +13,13 @@ import { CreateSelectedGroupDto } from './dto/create-selected-group.dto.js';
 import { AddSelectedGroupMembersDto } from './dto/add-selected-group-members.dto.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 
+type SelectedGroupInput =
+  | CreateSelectedGroupDto
+  | {
+      groupName?: string;
+      workerUserIds: string[];
+    };
+
 @Injectable()
 export class ChatService {
   constructor(
@@ -427,6 +434,174 @@ export class ChatService {
     );
   }
 
+  async createApplicationConversation(
+    userId: string,
+    applicationId: string,
+  ) {
+    const application =
+      await this.prisma.application.findUnique({
+        where: { id: applicationId },
+        select: {
+          id: true,
+          jobId: true,
+          worker: {
+            select: {
+              userId: true,
+              user: { select: { status: true } },
+            },
+          },
+          job: {
+            select: {
+              title: true,
+              employer: {
+                select: {
+                  userId: true,
+                  user: { select: { status: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+
+    if (!application) {
+      throw new NotFoundException(
+        'Không tìm thấy đơn ứng tuyển',
+      );
+    }
+
+    const workerUserId = application.worker.userId;
+    const employerUserId = application.job.employer.userId;
+
+    if (
+      application.worker.user.status !== 'ACTIVE' ||
+      application.job.employer.user.status !== 'ACTIVE'
+    ) {
+      throw new BadRequestException(
+        'Tài khoản không hoạt động',
+      );
+    }
+
+    if (
+      userId !== workerUserId &&
+      userId !== employerUserId
+    ) {
+      throw new NotFoundException(
+        'Không tìm thấy đơn ứng tuyển',
+      );
+    }
+
+    const otherUserId =
+      userId === workerUserId
+        ? employerUserId
+        : workerUserId;
+
+    const conversation =
+      await this.prisma.$transaction(async (tx) => {
+        const existingOrCreated =
+          await tx.conversation.upsert({
+            where: { applicationId },
+            update: {},
+            create: {
+              applicationId,
+              jobId: application.jobId,
+              createdBy: userId,
+              type: 'PRIVATE',
+              name: application.job.title,
+            },
+          });
+
+        await tx.conversationMember.createMany({
+          data: [userId, otherUserId].map((memberUserId) => ({
+            conversationId: existingOrCreated.id,
+            userId: memberUserId,
+            memberRole: 'MEMBER' as const,
+          })),
+          skipDuplicates: true,
+        });
+
+        return existingOrCreated;
+      });
+
+    return this.getConversationDetails(
+      userId,
+      conversation.id,
+    );
+  }
+
+  private async getConversationDetails(
+    userId: string,
+    conversationId: string,
+  ) {
+    const conversation =
+      await this.prisma.conversation.findFirst({
+        where: {
+          id: conversationId,
+          members: { some: { userId } },
+        },
+        include: { members: true },
+      });
+
+    if (!conversation) {
+      throw new NotFoundException(
+        'Không tìm thấy cuộc trò chuyện',
+      );
+    }
+
+    const members = await Promise.all(
+      conversation.members.map(async (member) => ({
+        ...member,
+        ...(await this.getChatUserInfo(member.userId)),
+      })),
+    );
+    const otherMember = members.find(
+      (member) => member.userId !== userId,
+    );
+    const lastMessage =
+      await this.prisma.message.findFirst({
+        where: { conversationId },
+        orderBy: { sentAt: 'desc' },
+        include: {
+          reactions: {
+            select: { userId: true, emoji: true },
+          },
+        },
+      });
+    const myMembership = conversation.members.find(
+      (member) => member.userId === userId,
+    );
+    const unreadCount = myMembership
+      ? await this.prisma.message.count({
+          where: {
+            conversationId,
+            senderId: { not: userId },
+            sentAt: { gt: myMembership.lastReadAt },
+          },
+        })
+      : 0;
+    const lastMessageWithSender = lastMessage
+      ? {
+          ...lastMessage,
+          sender: await this.getChatUserInfo(
+            lastMessage.senderId,
+          ),
+        }
+      : null;
+
+    return {
+      ...conversation,
+      displayName: otherMember?.displayName ?? 'Người dùng',
+      subtitle:
+        otherMember?.role === 'EMPLOYER'
+          ? 'Nhà tuyển dụng'
+          : 'Ứng viên',
+      jobTitle: conversation.name,
+      members,
+      lastMessage: lastMessageWithSender,
+      unreadCount,
+    };
+  }
+
   async getMyConversations(
     userId: string,
   ) {
@@ -452,7 +627,7 @@ export class ChatService {
         },
       });
 
-    return Promise.all(
+    const enrichedConversations = await Promise.all(
       conversations.map(
         async (conversation) => {
           const members =
@@ -608,6 +783,18 @@ export class ChatService {
         },
       ),
     );
+
+    return enrichedConversations.sort((first, second) => {
+      const firstActivity =
+        first.lastMessage?.sentAt ?? first.createdAt;
+      const secondActivity =
+        second.lastMessage?.sentAt ?? second.createdAt;
+
+      return (
+        secondActivity.getTime() -
+        firstActivity.getTime()
+      );
+    });
   }
 
   async getMessages(
@@ -636,6 +823,11 @@ export class ChatService {
 
         skip,
         take: limit,
+        include: {
+          reactions: {
+            select: { userId: true, emoji: true },
+          },
+        },
       });
 
     const total =
@@ -691,6 +883,168 @@ export class ChatService {
               ) ?? null,
           }),
         ),
+    };
+  }
+
+  async editMessage(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    content: string,
+  ) {
+    await this.assertMember(userId, conversationId);
+
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, conversationId },
+    });
+
+    if (!message) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
+
+    if (message.senderId !== userId) {
+      throw new ForbiddenException(
+        'Bạn chỉ có thể sửa tin nhắn của mình',
+      );
+    }
+
+    if (message.messageType !== 'TEXT' || message.recalledAt) {
+      throw new BadRequestException(
+        'Tin nhắn này không thể chỉnh sửa',
+      );
+    }
+
+    const trimmedContent = content.trim();
+    if (!trimmedContent) {
+      throw new BadRequestException(
+        'Tin nhắn không được để trống',
+      );
+    }
+
+    const updated = await this.prisma.message.update({
+      where: { id: messageId },
+      data: {
+        content: trimmedContent,
+        editedAt: new Date(),
+      },
+      include: {
+        reactions: {
+          select: { userId: true, emoji: true },
+        },
+      },
+    });
+
+    return {
+      ...updated,
+      sender: await this.getChatUserInfo(userId),
+    };
+  }
+
+  async recallMessage(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ) {
+    await this.assertMember(userId, conversationId);
+
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, conversationId },
+    });
+
+    if (!message) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
+
+    if (message.senderId !== userId) {
+      throw new ForbiddenException(
+        'Bạn chỉ có thể thu hồi tin nhắn của mình',
+      );
+    }
+
+    if (message.recalledAt) {
+      return {
+        ...message,
+        sender: await this.getChatUserInfo(userId),
+      };
+    }
+
+    const updated = await this.prisma.message.update({
+      where: { id: messageId },
+      data: {
+        content: null,
+        fileUrl: null,
+        recalledAt: new Date(),
+      },
+      include: {
+        reactions: {
+          select: { userId: true, emoji: true },
+        },
+      },
+    });
+
+    return {
+      ...updated,
+      sender: await this.getChatUserInfo(userId),
+    };
+  }
+
+  async toggleMessageReaction(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ) {
+    await this.assertMember(userId, conversationId);
+
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, conversationId },
+      select: { id: true, recalledAt: true },
+    });
+
+    if (!message) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
+
+    if (message.recalledAt) {
+      throw new BadRequestException(
+        'Không thể bày tỏ cảm xúc với tin nhắn đã thu hồi',
+      );
+    }
+
+    const existing = await this.prisma.messageReaction.findUnique({
+      where: {
+        messageId_userId: { messageId, userId },
+      },
+    });
+
+    if (existing?.emoji === emoji) {
+      await this.prisma.messageReaction.delete({
+        where: {
+          messageId_userId: { messageId, userId },
+        },
+      });
+    } else {
+      await this.prisma.messageReaction.upsert({
+        where: {
+          messageId_userId: { messageId, userId },
+        },
+        update: { emoji },
+        create: { messageId, userId, emoji },
+      });
+    }
+
+    const updated = await this.prisma.message.findUniqueOrThrow({
+      where: { id: messageId },
+      include: {
+        reactions: {
+          select: { userId: true, emoji: true },
+        },
+      },
+    });
+
+    return {
+      ...updated,
+      sender: await this.getChatUserInfo(updated.senderId),
     };
   }
 
@@ -934,10 +1288,10 @@ export class ChatService {
   }
 
   async createSelectedGroup(
-        userId: string,
-        jobId: string,
-        dto: CreateSelectedGroupDto,
-      ) {
+    userId: string,
+    jobId: string,
+    dto: SelectedGroupInput,
+  ) {
         const employer = await this.prisma.employerProfile.findUnique({
           where: { userId },
         });
@@ -954,15 +1308,19 @@ export class ChatService {
           throw new NotFoundException('Không tìm thấy công việc hoặc bạn không có quyền');
         }
 
-        // Ép kiểu dto sang any để tránh lỗi thiếu thuộc tính trong DTO
-        const body = dto as any;
-        const workerUserIds: string[] = body.workerUserIds || [];
+        const workerUserIds =
+          'workerUserIds' in dto
+            ? dto.workerUserIds
+            : dto.memberUserIds;
 
         if (!workerUserIds || workerUserIds.length === 0) {
           throw new BadRequestException('Vui lòng chọn ít nhất một ứng viên để thêm vào nhóm');
         }
 
         const uniqueWorkerUserIds = [...new Set(workerUserIds)].filter(id => id !== userId);
+        if (uniqueWorkerUserIds.length === 0) {
+          throw new BadRequestException('Vui lòng chọn ít nhất một ứng viên để thêm vào nhóm');
+        }
 
         // 1. Lấy danh sách WorkerProfile tương ứng với userIds
         const workerProfiles = await this.prisma.workerProfile.findMany({
@@ -1001,7 +1359,10 @@ export class ChatService {
 
         // 3. Tạo Group Chat trong Transaction
         return this.prisma.$transaction(async (tx) => {
-          const groupName = body.groupName || body.name;
+          const groupName =
+            'workerUserIds' in dto
+              ? dto.groupName
+              : dto.name;
           const conversation = await tx.conversation.create({
             data: {
               jobId,

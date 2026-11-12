@@ -1,3 +1,22 @@
+class ChatMessageReaction {
+  final String userId;
+  final String emoji;
+
+  const ChatMessageReaction({
+    required this.userId,
+    required this.emoji,
+  });
+
+  factory ChatMessageReaction.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    return ChatMessageReaction(
+      userId: json['userId']?.toString() ?? '',
+      emoji: json['emoji']?.toString() ?? '',
+    );
+  }
+}
+
 class ChatMessage {
   final String id;
   final String conversationId;
@@ -9,6 +28,9 @@ class ChatMessage {
   final String? replyToId;
 
   final DateTime? sentAt;
+  final DateTime? editedAt;
+  final DateTime? recalledAt;
+  final List<ChatMessageReaction> reactions;
 
   final String senderName;
   final String? senderRole;
@@ -23,6 +45,9 @@ class ChatMessage {
     this.fileUrl,
     this.replyToId,
     this.sentAt,
+    this.editedAt,
+    this.recalledAt,
+    this.reactions = const [],
     required this.senderName,
     this.senderRole,
     this.senderCompanyName,
@@ -33,6 +58,17 @@ class ChatMessage {
       ) {
     final rawSender =
     json['sender'];
+    final rawReactions = json['reactions'];
+    final reactions = rawReactions is List
+        ? rawReactions
+            .whereType<Map>()
+            .map(
+              (item) => ChatMessageReaction.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .toList()
+        : <ChatMessageReaction>[];
 
     String senderName =
         'Người dùng';
@@ -88,6 +124,13 @@ class ChatMessage {
         json['sentAt']
             .toString(),
       ),
+      editedAt: json['editedAt'] == null
+          ? null
+          : DateTime.tryParse(json['editedAt'].toString()),
+      recalledAt: json['recalledAt'] == null
+          ? null
+          : DateTime.tryParse(json['recalledAt'].toString()),
+      reactions: reactions,
 
       senderName: senderName,
       senderRole: senderRole,

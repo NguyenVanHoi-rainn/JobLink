@@ -1,17 +1,26 @@
-# joblink_mobile
+# JobLink Mobile
 
-A new Flutter project.
+## Run on a physical Android device
 
-## Getting Started
+The phone must be on the same Wi-Fi network as the computer running Docker.
+Android cannot use `localhost` to reach the computer, so pass the computer's
+current LAN IPv4 address when building or running the app:
 
-This project is a starting point for a Flutter application.
+```powershell
+flutter run --dart-define=JOBLINK_API_HOST=192.168.1.28
+```
 
-A few resources to get you started if this is your first Flutter project:
+Replace `192.168.1.28` with the computer's current Wi-Fi IPv4 address. For a
+debug APK:
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```powershell
+flutter build apk --debug --dart-define=JOBLINK_API_HOST=192.168.1.28
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+The default Android development host is `192.168.1.28`. If the computer's
+address changes, rebuild with the new address. The optional
+`JOBLINK_API_BASE_URL` define can override the full API URL.
+
+Start the backend from the repository root with `docker compose up -d backend`.
+If the phone still cannot connect, allow inbound TCP port 3000 through the
+computer's firewall and check that Docker publishes port 3000.

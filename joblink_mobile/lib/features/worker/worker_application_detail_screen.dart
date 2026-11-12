@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/application_service.dart';
+import '../../services/chat_service.dart';
+import 'chat_screen.dart';
 
 class WorkerApplicationDetailScreen extends StatefulWidget {
   const WorkerApplicationDetailScreen({
@@ -22,10 +24,12 @@ class _WorkerApplicationDetailScreenState
   static const Color _primary = Color(0xFF2563EB);
 
   final ApplicationService _service = ApplicationService();
+  final ChatService _chatService = ChatService();
 
   Map<String, dynamic>? _application;
   bool _loading = true;
   bool _withdrawing = false;
+  bool _openingChat = false;
   String? _error;
 
   @override
@@ -97,6 +101,33 @@ class _WorkerApplicationDetailScreenState
       _showMessage('Không thể rút đơn');
     } finally {
       if (mounted) setState(() => _withdrawing = false);
+    }
+  }
+
+  Future<void> _openChat() async {
+    if (_openingChat) return;
+    setState(() => _openingChat = true);
+
+    try {
+      final conversation =
+          await _chatService.createApplicationConversation(
+        widget.applicationId,
+      );
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(conversation: conversation),
+        ),
+      );
+    } on DioException catch (error) {
+      final data = error.response?.data;
+      final message =
+          data is Map ? data['message']?.toString() : null;
+      _showMessage(message ?? 'Không thể mở cuộc trò chuyện');
+    } catch (_) {
+      _showMessage('Không thể mở cuộc trò chuyện');
+    } finally {
+      if (mounted) setState(() => _openingChat = false);
     }
   }
 
@@ -198,6 +229,23 @@ class _WorkerApplicationDetailScreenState
             ),
           ),
 
+          const SizedBox(height: 16),
+
+          OutlinedButton.icon(
+            onPressed: _openingChat ? null : _openChat,
+            icon: _openingChat
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chat_bubble_outline_rounded),
+            label: const Text('Nhắn tin với nhà tuyển dụng'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 48),
+              foregroundColor: _primary,
+            ),
+          ),
           const SizedBox(height: 16),
 
           // Lời nhắn

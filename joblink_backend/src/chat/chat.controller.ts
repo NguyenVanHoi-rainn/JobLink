@@ -1,12 +1,14 @@
 import {
   Body,
   Controller,
+  Delete,
   DefaultValuePipe,
   Get,
   Param,
   ParseIntPipe,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Patch,
   UseGuards,
@@ -29,6 +31,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
 import { ChatGateway } from './chat.gateway.js';
+import { EditMessageDto } from './dto/edit-message.dto.js';
+import { ReactToMessageDto } from './dto/react-to-message.dto.js';
 
 @Controller('conversations')
 @UseGuards(JwtAuthGuard)
@@ -52,6 +56,17 @@ export class ChatController {
     return this.chatService.createPrivateConversation(
       user.sub,
       dto,
+    );
+  }
+
+  @Post('application/:applicationId')
+  createApplicationConversation(
+    @CurrentUser() user: any,
+    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+  ) {
+    return this.chatService.createApplicationConversation(
+      user.sub,
+      applicationId,
     );
   }
 
@@ -155,6 +170,55 @@ export class ChatController {
     return message;
   }
 
+  @Patch(':id/messages/:messageId')
+  async editMessage(
+    @CurrentUser() user: any,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Body() dto: EditMessageDto,
+  ) {
+    const message = await this.chatService.editMessage(
+      user.sub,
+      id,
+      messageId,
+      dto.content,
+    );
+    this.chatGateway.emitMessageUpdated(id, message);
+    return message;
+  }
+
+  @Delete(':id/messages/:messageId')
+  async recallMessage(
+    @CurrentUser() user: any,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+  ) {
+    const message = await this.chatService.recallMessage(
+      user.sub,
+      id,
+      messageId,
+    );
+    this.chatGateway.emitMessageUpdated(id, message);
+    return message;
+  }
+
+  @Put(':id/messages/:messageId/reaction')
+  async reactToMessage(
+    @CurrentUser() user: any,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Body() dto: ReactToMessageDto,
+  ) {
+    const message = await this.chatService.toggleMessageReaction(
+      user.sub,
+      id,
+      messageId,
+      dto.emoji,
+    );
+    this.chatGateway.emitMessageUpdated(id, message);
+    return message;
+  }
+
   @Post('selected-group')
     createSelectedGroup(
       @CurrentUser() user: any,
@@ -163,9 +227,12 @@ export class ChatController {
       return this.chatService.createSelectedGroup(
         user.sub,
         body.jobId,
-        body as any,
-      );
-  }
+          {
+            groupName: body.groupName,
+            workerUserIds: body.workerUserIds,
+          },
+        );
+    }
 
   @Post(':id/files')
   @UseInterceptors(

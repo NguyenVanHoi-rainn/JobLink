@@ -5,18 +5,14 @@ import '../core/network/api_client.dart';
 class EmployerApplicationService {
   final Dio _dio = ApiClient.dio;
 
-  Future<List<Map<String, dynamic>>> getJobApplications(
-      String jobId,
-      ) async {
-    final response = await _dio.get(
-      '/employers/me/jobs/$jobId/applications',
-    );
+  Future<List<Map<String, dynamic>>> getJobApplications(String jobId) async {
+    final response = await _dio.get('/employers/me/jobs/$jobId/applications');
     return _extractList(response.data);
   }
 
   Future<Map<String, dynamic>> getApplicationDetail(
-      String applicationId,
-      ) async {
+    String applicationId,
+  ) async {
     final response = await _dio.get(
       '/employers/me/applications/$applicationId',
     );
@@ -34,18 +30,14 @@ class EmployerApplicationService {
     return _extractMap(response.data);
   }
 
-  Future<Map<String, dynamic>> getCandidateMatch(
-      String applicationId,
-      ) async {
+  Future<Map<String, dynamic>> getCandidateMatch(String applicationId) async {
     final response = await _dio.get(
       '/employers/me/applications/$applicationId/match',
     );
     return _extractMap(response.data);
   }
 
-  Future<Map<String, dynamic>> createPrivateChat(
-      String targetUserId,
-      ) async {
+  Future<Map<String, dynamic>> createPrivateChat(String targetUserId) async {
     final response = await _dio.post(
       '/conversations/private',
       data: {'targetUserId': targetUserId},
@@ -60,12 +52,8 @@ class EmployerApplicationService {
     required List<String> workerUserIds,
   }) async {
     final response = await _dio.post(
-      '/conversations/selected-group',
-      data: {
-        'jobId': jobId,
-        'groupName': groupName,
-        'workerUserIds': workerUserIds,
-      },
+      '/employers/me/jobs/$jobId/selected-groups',
+      data: {'name': groupName, 'memberUserIds': workerUserIds},
     );
 
     return _extractMap(response.data);
@@ -79,9 +67,7 @@ class EmployerApplicationService {
     var baseUrl = _dio.options.baseUrl;
     baseUrl = baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '');
 
-    final cleanPath = fileUrl.startsWith('/')
-        ? fileUrl.substring(1)
-        : fileUrl;
+    final cleanPath = fileUrl.startsWith('/') ? fileUrl.substring(1) : fileUrl;
 
     return '$baseUrl/$cleanPath';
   }

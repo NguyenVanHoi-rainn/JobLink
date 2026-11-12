@@ -38,7 +38,10 @@ export class AdminController {
   getPendingEmployerVerifications(
     @Query() query: EmployerVerificationQueryDto,
   ) {
-    return this.adminService.getPendingEmployerVerifications(query.status);
+    return this.adminService.getPendingEmployerVerifications(
+      query.status,
+      query.employerType,
+    );
   }
 
   @Get('employer-verifications/:id')

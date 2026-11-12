@@ -7,6 +7,18 @@ import '../models/chat_message.dart';
 class ChatService {
   final Dio _dio = ApiClient.dio;
 
+  Future<ChatConversation> createApplicationConversation(
+    String applicationId,
+  ) async {
+    final response = await _dio.post(
+      '/conversations/application/$applicationId',
+    );
+
+    return ChatConversation.fromJson(
+      Map<String, dynamic>.from(response.data),
+    );
+  }
+
   Future<List<ChatConversation>>
   getConversations() async {
     final response = await _dio.get(
@@ -88,6 +100,49 @@ class ChatService {
       Map<String, dynamic>.from(
         response.data,
       ),
+    );
+  }
+
+  Future<ChatMessage> editMessage({
+    required String conversationId,
+    required String messageId,
+    required String content,
+  }) async {
+    final response = await _dio.patch(
+      '/conversations/$conversationId/messages/$messageId',
+      data: {'content': content},
+    );
+
+    return ChatMessage.fromJson(
+      Map<String, dynamic>.from(response.data),
+    );
+  }
+
+  Future<ChatMessage> recallMessage({
+    required String conversationId,
+    required String messageId,
+  }) async {
+    final response = await _dio.delete(
+      '/conversations/$conversationId/messages/$messageId',
+    );
+
+    return ChatMessage.fromJson(
+      Map<String, dynamic>.from(response.data),
+    );
+  }
+
+  Future<ChatMessage> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String emoji,
+  }) async {
+    final response = await _dio.put(
+      '/conversations/$conversationId/messages/$messageId/reaction',
+      data: {'emoji': emoji},
+    );
+
+    return ChatMessage.fromJson(
+      Map<String, dynamic>.from(response.data),
     );
   }
 

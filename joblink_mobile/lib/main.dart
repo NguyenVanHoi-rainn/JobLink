@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'core/navigation/app_navigator.dart';
 import 'core/network/api_client.dart';
-import 'features/auth/login_screen.dart';
 import 'features/employer/employer_home_screen.dart';
 import 'features/worker/worker_home_screen.dart';
 import 'firebase_options.dart';
@@ -14,138 +13,85 @@ import 'services/push_notification_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
-  FirebaseMessaging.onBackgroundMessage(
-    firebaseMessagingBackgroundHandler,
-  );
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
   ApiClient.initialize();
 
-  await PushNotificationService.instance
-      .initialize();
+  await PushNotificationService.instance.initialize();
 
-  runApp(
-    const JobLinkApp(),
-  );
+  runApp(const JobLinkApp());
 }
 
-class JobLinkApp
-    extends StatelessWidget {
-  const JobLinkApp({
-    super.key,
-  });
+class JobLinkApp extends StatelessWidget {
+  const JobLinkApp({super.key});
 
   @override
-  Widget build(
-      BuildContext context,
-      ) {
+  Widget build(BuildContext context) {
     return MaterialApp(
-      navigatorKey:
-      appNavigatorKey,
+      navigatorKey: appNavigatorKey,
       title: 'JobLink',
-      debugShowCheckedModeBanner:
-      false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed:
-        Colors.blue,
-      ),
-      home:
-      const AuthGate(),
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+      home: const AuthGate(),
     );
   }
 }
 
-class AuthGate
-    extends StatefulWidget {
-  const AuthGate({
-    super.key,
-  });
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
 
   @override
-  State<AuthGate>
-  createState() =>
-      _AuthGateState();
+  State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState
-    extends State<AuthGate> {
-  final AuthService _authService =
-  AuthService();
+class _AuthGateState extends State<AuthGate> {
+  final AuthService _authService = AuthService();
 
   @override
-  Widget build(
-      BuildContext context,
-      ) {
+  Widget build(BuildContext context) {
     return FutureBuilder(
-      future:
-      _checkSession(),
-      builder: (
-          context,
-          snapshot,
-          ) {
-        if (
-        snapshot.connectionState ==
-            ConnectionState.waiting) {
+      future: _checkSession(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
-            body: Center(
-              child:
-              CircularProgressIndicator(),
-            ),
+            body: Center(child: CircularProgressIndicator()),
           );
         }
 
-        final user =
-            snapshot.data;
+        final user = snapshot.data;
 
         if (user == null) {
-          return const LoginScreen();
+          return const WorkerHomeScreen(guestMode: true);
         }
 
-        WidgetsBinding.instance
-            .addPostFrameCallback(
-              (_) {
-            PushNotificationService
-                .instance
-                .handlePendingNavigation();
-          },
-        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          PushNotificationService.instance.handlePendingNavigation();
+        });
 
-        if (
-        user.role ==
-            'WORKER') {
+        if (user.role == 'WORKER') {
           return const WorkerHomeScreen();
         }
 
-        if (
-        user.role ==
-            'EMPLOYER') {
+        if (user.role == 'EMPLOYER') {
           return const EmployerHomeScreen();
         }
 
-        return const LoginScreen();
+        return const WorkerHomeScreen(guestMode: true);
       },
     );
   }
 
-  Future<dynamic>
-  _checkSession() async {
+  Future<dynamic> _checkSession() async {
     try {
-      if (
-      !await _authService
-          .hasToken()) {
+      if (!await _authService.hasToken()) {
         return null;
       }
 
-      final user =
-      await _authService.getMe();
+      final user = await _authService.getMe();
 
-      await PushNotificationService
-          .instance
-          .syncToken();
+      await PushNotificationService.instance.syncToken();
 
       return user;
     } catch (_) {

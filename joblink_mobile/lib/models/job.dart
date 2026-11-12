@@ -25,6 +25,9 @@ class Job {
 
   final String? employerName;
   final String? employerLogoUrl;
+  final String? employerType;
+  final String? employerVerificationLabel;
+  final bool employerIsVip;
   final String? categoryName;
 
   final bool employerVerified;
@@ -53,6 +56,9 @@ class Job {
     this.status,
     this.employerName,
     this.employerLogoUrl,
+    this.employerType,
+    this.employerVerificationLabel,
+    this.employerIsVip = false,
     this.categoryName,
     this.employerVerified = false,
     this.applicationCount = 0,
@@ -68,11 +74,18 @@ class Job {
 
     String? employerName;
     String? employerLogoUrl;
+    String? employerType;
+    String? employerVerificationLabel;
+    bool employerIsVip = false;
 
     if (employer is Map) {
       employerName = employer['companyName']?.toString();
 
       employerLogoUrl = employer['logoUrl']?.toString();
+      employerType = employer['employerType']?.toString();
+      employerVerificationLabel =
+          employer['verificationLabel']?.toString();
+      employerIsVip = employer['isVip'] == true;
     }
 
     // =====================================================
@@ -148,10 +161,9 @@ class Job {
     bool employerVerified = false;
 
     if (employer is Map) {
-      employerVerified =
-          employer['verificationStatus']
-              ?.toString() ==
-              'VERIFIED';
+      employerVerified = employerIsVip ||
+          (employerType == 'COMPANY' &&
+              employer['verificationStatus']?.toString() == 'VERIFIED');
     }
 
     int applicationCount = 0;
@@ -213,6 +225,12 @@ class Job {
 
       employerVerified:
       employerVerified,
+
+      employerType: employerType,
+
+      employerVerificationLabel: employerVerificationLabel,
+
+      employerIsVip: employerIsVip,
 
       applicationCount:
       applicationCount,

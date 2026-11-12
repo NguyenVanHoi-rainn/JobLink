@@ -44,6 +44,7 @@ class JobService {
     double? maxSalary,
     String? salaryType,
     String? location,
+    String? employerType,
     String? shiftType,
     List<String>? workDays,
     List<String>? skillIds,
@@ -63,6 +64,7 @@ class JobService {
       maxSalary: maxSalary,
       salaryType: salaryType,
       location: location,
+      employerType: employerType,
       shiftType: shiftType,
       workDays: workDays,
       skillIds: skillIds,
@@ -99,6 +101,7 @@ class JobService {
     double? maxSalary,
     String? salaryType,
     String? location,
+    String? employerType,
     String? shiftType,
 
     // Nullable để tương thích WorkerHome hiện tại.
@@ -161,6 +164,10 @@ class JobService {
 
     if (cleanLocation != null && cleanLocation.isNotEmpty) {
       query['location'] = cleanLocation;
+    }
+
+    if (employerType != null && employerType.isNotEmpty) {
+      query['employerType'] = employerType;
     }
 
     // ===================================================

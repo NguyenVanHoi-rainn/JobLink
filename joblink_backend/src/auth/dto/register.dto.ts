@@ -2,9 +2,11 @@ import {
   IsEmail,
   IsEnum,
   IsNotEmpty,
+  IsOptional,
   IsString,
   MinLength,
 } from 'class-validator';
+import { EmployerType } from '../../generated/prisma/client.js';
 
 export enum RegisterRole {
   WORKER = 'WORKER',
@@ -25,4 +27,12 @@ export class RegisterDto {
   @IsString()
   @IsNotEmpty()
   name: string;
+
+  @IsOptional()
+  @IsEnum(EmployerType)
+  employerType?: EmployerType;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
 }

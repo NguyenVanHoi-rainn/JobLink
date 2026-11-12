@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/constants/api_constants.dart';
 import '../../services/auth_service.dart';
 import '../employer/employer_home_screen.dart';
 import '../worker/worker_home_screen.dart';
@@ -83,13 +84,33 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       }
 
+      if (e.response == null) {
+        debugPrint(
+          'Login API request failed (${ApiConstants.baseUrl}): '
+          '${e.type} ${e.message}',
+        );
+        message = switch (e.type) {
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.receiveTimeout =>
+            'Kết nối máy chủ quá thời gian. Hãy kiểm tra Wi-Fi và thử lại.',
+          DioExceptionType.connectionError =>
+            'Không kết nối được máy chủ ${ApiConstants.baseUrl}. '
+                'Hãy đảm bảo điện thoại và máy tính chạy backend cùng Wi-Fi.',
+          _ => 'Không thể kết nối đến máy chủ. Vui lòng thử lại.',
+        };
+      }
+
       _showMessage(
-        message ?? 'Email hoặc mật khẩu không chính xác',
+        message ??
+            (e.response?.statusCode == 401
+                ? 'Email hoặc mật khẩu không chính xác'
+                : 'Máy chủ gặp lỗi khi đăng nhập. Vui lòng thử lại.'),
         isError: true,
       );
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Login failed: $error');
       _showMessage(
-        'Không thể kết nối đến máy chủ',
+        'Không thể đăng nhập lúc này. Vui lòng thử lại.',
         isError: true,
       );
     } finally {

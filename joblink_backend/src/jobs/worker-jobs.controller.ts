@@ -1,47 +1,14 @@
-import {
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 
-import {
-  JobsService,
-} from './jobs.service.js';
+import { JobsService } from './jobs.service.js';
 
-import {
-  SearchJobsDto,
-} from './dto/search-jobs.dto.js';
+import { SearchJobsDto } from './dto/search-jobs.dto.js';
 
-import {
-  JwtAuthGuard,
-} from '../auth/guards/jwt-auth.guard.js';
-
-import {
-  RolesGuard,
-} from '../auth/guards/roles.guard.js';
-
-import {
-  Roles,
-} from '../auth/decorators/roles.decorator.js';
-
-import {
-  CurrentUser,
-} from '../auth/decorators/current-user.decorator.js';
+import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 
 @Controller('jobs')
-@UseGuards(
-  JwtAuthGuard,
-  RolesGuard,
-)
-@Roles('WORKER')
 export class WorkerJobsController {
-  constructor(
-    private readonly jobsService:
-      JobsService,
-  ) {}
+  constructor(private readonly jobsService: JobsService) {}
 
   // =====================================================
   // META
@@ -49,14 +16,12 @@ export class WorkerJobsController {
 
   @Get('meta/categories')
   getCategories() {
-    return this.jobsService
-      .getActiveCategories();
+    return this.jobsService.getActiveCategories();
   }
 
   @Get('meta/skills')
   getSkills() {
-    return this.jobsService
-      .getActiveSkills();
+    return this.jobsService.getActiveSkills();
   }
 
   // =====================================================
@@ -67,15 +32,12 @@ export class WorkerJobsController {
   @Get()
   searchJobs(
     @CurrentUser()
-    user: any,
+    user: { sub: string } | undefined,
 
     @Query()
     query: SearchJobsDto,
   ) {
-    return this.jobsService.searchJobs(
-      user.sub,
-      query,
-    );
+    return this.jobsService.searchJobs(user?.sub, query);
   }
 
   // =====================================================
@@ -84,15 +46,9 @@ export class WorkerJobsController {
 
   @Get(':id')
   getJobDetail(
-    @Param(
-      'id',
-      ParseUUIDPipe,
-    )
+    @Param('id', ParseUUIDPipe)
     id: string,
   ) {
-    return this.jobsService
-      .getPublishedJobById(
-        id,
-      );
+    return this.jobsService.getPublishedJobById(id);
   }
 }

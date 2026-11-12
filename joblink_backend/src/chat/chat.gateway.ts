@@ -319,6 +319,15 @@ export class ChatGateway
       );
   }
 
+  emitMessageUpdated(
+    conversationId: string,
+    message: unknown,
+  ) {
+    this.server
+      .to(`conversation:${conversationId}`)
+      .emit('messageUpdated', message);
+  }
+
   emitConversationRead(
     conversationId: string,
     userId: string,

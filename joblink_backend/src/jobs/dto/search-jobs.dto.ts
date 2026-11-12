@@ -11,10 +11,7 @@ import {
   Min,
 } from 'class-validator';
 
-import {
-  Transform,
-  Type,
-} from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 export enum JobSortDto {
   NEWEST = 'NEWEST',
@@ -39,6 +36,11 @@ export enum ShiftTypeFilterDto {
   FLEXIBLE = 'FLEXIBLE',
 }
 
+export enum EmployerTypeFilterDto {
+  COMPANY = 'COMPANY',
+  INDIVIDUAL = 'INDIVIDUAL',
+}
+
 export enum DayOfWeekFilterDto {
   MONDAY = 'MONDAY',
   TUESDAY = 'TUESDAY',
@@ -61,6 +63,10 @@ export class SearchJobsDto {
   @IsOptional()
   @IsString()
   location?: string;
+
+  @IsOptional()
+  @IsEnum(EmployerTypeFilterDto)
+  employerType?: EmployerTypeFilterDto;
 
   // =====================================================
   // CATEGORY
@@ -119,12 +125,9 @@ export class SearchJobsDto {
 
     return value;
   })
-  @IsEnum(
-    DayOfWeekFilterDto,
-    {
-      each: true,
-    },
-  )
+  @IsEnum(DayOfWeekFilterDto, {
+    each: true,
+  })
   workDays?: DayOfWeekFilterDto[];
 
   // =====================================================
@@ -148,12 +151,9 @@ export class SearchJobsDto {
 
     return value;
   })
-  @IsUUID(
-    '4',
-    {
-      each: true,
-    },
-  )
+  @IsUUID('4', {
+    each: true,
+  })
   skillIds?: string[];
 
   // =====================================================

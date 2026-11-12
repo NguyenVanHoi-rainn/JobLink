@@ -15,24 +15,35 @@ export class AdminService {
 
   async getPendingEmployerVerifications(
     status?: 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED',
+    employerType?: 'COMPANY' | 'INDIVIDUAL',
   ) {
     return this.prisma.employerProfile.findMany({
       where: {
         verificationStatus: status,
+        employerType,
       },
 
       select: {
         id: true,
+        employerType: true,
         companyName: true,
+        contactName: true,
+        phone: true,
+        phoneVerifiedAt: true,
+        identityVerifiedAt: true,
         description: true,
         address: true,
         logoUrl: true,
-
         taxCode: true,
         businessLicense: true,
-
+        industry: true,
+        companySize: true,
+        website: true,
+        taxVerifiedAt: true,
         verificationStatus: true,
         rejectionReason: true,
+        createdAt: true,
+        updatedAt: true,
 
         user: {
           select: {
@@ -61,16 +72,25 @@ export class AdminService {
 
         select: {
           id: true,
+          employerType: true,
           companyName: true,
+          contactName: true,
+          phone: true,
+          phoneVerifiedAt: true,
+          identityVerifiedAt: true,
           description: true,
           address: true,
           logoUrl: true,
-
           taxCode: true,
           businessLicense: true,
-
+          industry: true,
+          companySize: true,
+          website: true,
+          taxVerifiedAt: true,
           verificationStatus: true,
           rejectionReason: true,
+          createdAt: true,
+          updatedAt: true,
 
           user: {
             select: {

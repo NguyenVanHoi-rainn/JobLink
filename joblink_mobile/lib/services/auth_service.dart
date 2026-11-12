@@ -54,6 +54,9 @@ class AuthService {
     required String email,
     required String password,
     required String role,
+    required String name,
+    String? phone,
+    String employerType = 'COMPANY',
   }) async {
     await _dio.post(
       '/auth/register',
@@ -61,6 +64,12 @@ class AuthService {
         'email': email.trim(),
         'password': password,
         'role': role,
+        'name': name.trim(),
+        if (role == 'EMPLOYER') ...{
+          'employerType': employerType,
+          if (phone != null && phone.trim().isNotEmpty)
+            'phone': phone.trim(),
+        },
       },
     );
   }

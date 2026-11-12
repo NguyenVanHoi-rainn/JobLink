@@ -64,6 +64,12 @@ services:
       AI_SERVICE_URL: 'http://ai_service:8000'
       PORT: 3000
       JWT_SECRET: 'joblink_super_secret_key_2026'
+      TAX_LOOKUP_URL: ${TAX_LOOKUP_URL:-}
+      TAX_LOOKUP_API_KEY: ${TAX_LOOKUP_API_KEY:-}
+      OTP_PROVIDER_URL: ${OTP_PROVIDER_URL:-}
+      OTP_PROVIDER_API_KEY: ${OTP_PROVIDER_API_KEY:-}
+      EKYC_PROVIDER_URL: ${EKYC_PROVIDER_URL:-}
+      EKYC_PROVIDER_API_KEY: ${EKYC_PROVIDER_API_KEY:-}
     ports:
       - '3000:3000'
       - '5555:5555'
