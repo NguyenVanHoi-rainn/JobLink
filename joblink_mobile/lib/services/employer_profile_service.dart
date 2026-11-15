@@ -10,7 +10,7 @@ class EmployerProfileService {
   // =====================================================
 
   Future<Map<String, dynamic>> getProfile() async {
-    final response = await _dio.get('/employers/me/profile');
+    final response = await _dio.get('/employers/me');
 
     return _extractMap(response.data);
   }
@@ -45,7 +45,7 @@ class EmployerProfileService {
     if (website != null) data['website'] = website.trim();
     if (logoUrl != null) data['logoUrl'] = logoUrl.trim();
 
-    final response = await _dio.patch('/employers/me/profile', data: data);
+    final response = await _dio.patch('/employers/me', data: data);
 
     return _extractMap(response.data);
   }

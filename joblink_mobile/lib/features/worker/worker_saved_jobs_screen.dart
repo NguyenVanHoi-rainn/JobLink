@@ -6,7 +6,9 @@ import 'job_detail_screen.dart';
 import '../../models/job.dart';
 
 class WorkerSavedJobsScreen extends StatefulWidget {
-  const WorkerSavedJobsScreen({super.key});
+  const WorkerSavedJobsScreen({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   State<WorkerSavedJobsScreen> createState() => _WorkerSavedJobsScreenState();
@@ -92,10 +94,17 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) {
+      return ColoredBox(color: const Color(0xFFF5F7FB), child: _buildBody());
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FB),
       appBar: AppBar(
-        title: const Text('Việc làm đã lưu', style: TextStyle(fontWeight: FontWeight.w700)),
+        title: const Text(
+          'Việc làm đã lưu',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
       ),
@@ -111,7 +120,11 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off_rounded, size: 48, color: Colors.redAccent),
+            const Icon(
+              Icons.cloud_off_rounded,
+              size: 48,
+              color: Colors.redAccent,
+            ),
             const SizedBox(height: 12),
             Text(_error!),
             const SizedBox(height: 14),
@@ -139,7 +152,11 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                   color: Colors.red.withValues(alpha: 0.08),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.favorite_border_rounded, size: 40, color: Colors.red),
+                child: const Icon(
+                  Icons.favorite_border_rounded,
+                  size: 40,
+                  color: Colors.red,
+                ),
               ),
               const SizedBox(height: 18),
               const Text(
@@ -172,7 +189,8 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
           if (id.isEmpty) return const SizedBox.shrink();
 
           final title = job['title']?.toString() ?? 'Tên công việc';
-          final company = job['employer']?['companyName']?.toString() ?? 'Nhà tuyển dụng';
+          final company =
+              job['employer']?['companyName']?.toString() ?? 'Nhà tuyển dụng';
           final location = job['location']?.toString();
 
           return Material(
@@ -182,7 +200,9 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
               onTap: () async {
                 await Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => JobDetailScreen(job: Job.fromJson(job))),
+                  MaterialPageRoute(
+                    builder: (_) => JobDetailScreen(job: Job.fromJson(job)),
+                  ),
                 );
                 if (mounted) _loadSavedJobs();
               },
@@ -214,25 +234,38 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                             title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             company,
-                            style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                            style: TextStyle(
+                              color: Colors.grey.shade600,
+                              fontSize: 13,
+                            ),
                           ),
                           if (location != null) ...[
                             const SizedBox(height: 8),
                             Row(
                               children: [
-                                const Icon(Icons.location_on_outlined, size: 14, color: Colors.grey),
+                                const Icon(
+                                  Icons.location_on_outlined,
+                                  size: 14,
+                                  color: Colors.grey,
+                                ),
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
                                     location,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                                    style: TextStyle(
+                                      color: Colors.grey.shade600,
+                                      fontSize: 12,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -242,7 +275,10 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.favorite_rounded, color: Colors.red),
+                      icon: const Icon(
+                        Icons.favorite_rounded,
+                        color: Colors.red,
+                      ),
                       onPressed: () => _unsaveJob(id, index),
                     ),
                   ],

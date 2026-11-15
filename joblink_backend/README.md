@@ -120,6 +120,37 @@ The eKYC adapter sends `POST <EKYC_PROVIDER_URL>/sessions` with `{ "reference": 
 
 Provider endpoints must use HTTPS except for localhost during development. Do not configure production secrets in source control. When settings are absent, the API reports the integration as unavailable and does not mark the employer verified.
 
+## Employer service commerce
+
+The provider-neutral service-commerce foundation stores configurable VND packages, immutable order/benefit snapshots, payment transaction and webhook-event records, and an auditable employer-entitlement ledger. Admin APIs are protected by the existing `ADMIN` role; employer APIs are scoped to the authenticated employer profile.
+
+The initial release has no configured payment provider. Creating an order only records a `PENDING_PAYMENT` order; it does not create a payment transaction or grant an entitlement. There is no public payment confirmation or webhook endpoint. Entitlements are created only by the internal verified-payment flow after a future provider adapter validates its callback, event identity, amount, and currency. Do not treat a client redirect as payment confirmation.
+
+The optional `PAYMENT_PROVIDER` Nest token is the integration seam for a future adapter. `POST /api/v1/employers/me/service-orders/:id/checkout` returns `503` while no provider is registered; when a provider is registered it must create idempotent checkouts and verify signed callbacks before the internal settlement service is called. No MoMo credentials or adapter are included.
+
+The schema change is in `prisma/migrations/20261113120000_service_commerce_foundation`. The migration has not been applied automatically. Check the target PostgreSQL environment and apply migrations through the normal deployment process before starting the updated backend:
+
+```bash
+npx prisma migrate deploy
+```
+
+Relevant API routes:
+
+| Role | Route | Purpose |
+| --- | --- | --- |
+| Employer | `GET /api/v1/employers/me/service-packages` | List active packages for the employer type |
+| Employer | `POST /api/v1/employers/me/service-orders` | Create an idempotent order snapshot (no payment attempt) |
+| Employer | `POST /api/v1/employers/me/service-orders/:id/checkout` | Start provider checkout; unavailable until an adapter is registered |
+| Employer | `GET /api/v1/employers/me/service-orders` | Paginated order history |
+| Employer | `GET /api/v1/employers/me/service-transactions` | Paginated transaction history |
+| Employer | `GET /api/v1/employers/me/service-entitlements` | Entitlement and ledger history |
+| Admin | `GET/POST /api/v1/admin/service-commerce/packages` | List and configure packages/benefits |
+| Admin | `GET /api/v1/admin/service-commerce/orders` | Review orders |
+| Admin | `GET /api/v1/admin/service-commerce/transactions` | Review transaction history |
+| Admin | `GET /api/v1/admin/service-commerce/entitlements` | Review entitlement and ledger history |
+
+`active_job_slots` entitlements increase the existing verification-based active-job cap only when issued from a verified payment. Other entitlement consumption must be called by the corresponding server-side service; there is no client-controlled entitlement grant or spend endpoint.
+
 ## Resources
 
 Check out a few resources that may come in handy when working with NestJS:

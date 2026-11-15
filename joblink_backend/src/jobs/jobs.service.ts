@@ -11,6 +11,7 @@ import { UpdateJobDto } from './dto/update-job.dto.js';
 import { UpdateEmployerProfileDto } from './dto/update-employer-profile.dto.js';
 
 import { JobSortDto, SearchJobsDto } from './dto/search-jobs.dto.js';
+import { ACTIVE_JOB_SLOTS_ENTITLEMENT } from '../service-commerce/service-commerce.constants.js';
 
 @Injectable()
 export class JobsService {
@@ -1026,7 +1027,7 @@ export class JobsService {
     jobId: string,
     requiredStatus: 'DRAFT' | 'CLOSED',
   ) {
-    const activeJobLimit = this.getActiveJobLimit(employer);
+    const baseActiveJobLimit = this.getActiveJobLimit(employer);
 
     return this.prisma.$transaction(
       async (tx) => {
@@ -1064,11 +1065,25 @@ export class JobsService {
           },
         });
 
+        const now = new Date();
+        const paidJobSlots = await tx.employerEntitlement.aggregate({
+          where: {
+            employerProfileId: employer.id,
+            key: ACTIVE_JOB_SLOTS_ENTITLEMENT,
+            status: 'ACTIVE',
+            startsAt: { lte: now },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+          _sum: { grantedQuantity: true },
+        });
+        const activeJobLimit =
+          baseActiveJobLimit + (paidJobSlots._sum.grantedQuantity ?? 0);
+
         if (activeJobCount >= activeJobLimit) {
           throw new BadRequestException({
             code: 'EMPLOYER_ACTIVE_JOB_LIMIT',
             message:
-              'Bạn đã đạt giới hạn tin đang hiển thị. Hãy hoàn tất xác minh để tăng giới hạn.',
+              'Bạn đã đạt giới hạn tin đang hiển thị. Hãy hoàn tất xác minh hoặc sử dụng gói dịch vụ phù hợp.',
             activeJobLimit,
             verificationRequired: true,
           });

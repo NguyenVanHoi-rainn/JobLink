@@ -6,6 +6,7 @@ import '../../services/application_service.dart';
 import '../../services/chat_service.dart';
 import 'chat_screen.dart';
 import 'worker_application_detail_screen.dart';
+import 'worker_saved_jobs_screen.dart';
 
 class WorkerActivityScreen extends StatefulWidget {
   const WorkerActivityScreen({super.key});
@@ -23,6 +24,7 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
   bool _loading = true;
   String? _openingChatApplicationId;
   String? _error;
+  int _selectedTabIndex = 0;
 
   @override
   void initState() {
@@ -94,81 +96,113 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: RefreshIndicator(
-        onRefresh: _loadApplications,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            const SliverPadding(
-              padding: EdgeInsets.fromLTRB(20, 20, 20, 6),
-              sliver: SliverToBoxAdapter(
-                child: Text(
-                  'Hoạt động',
-                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-                ),
-              ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
+            child: Text(
+              'Hoạt động',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+            child: Text(
+              'Theo dõi công việc bạn đã ứng tuyển và đã lưu.',
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(
+                  value: 0,
+                  icon: Icon(Icons.work_outline_rounded),
+                  label: Text('Đã ứng tuyển'),
+                ),
+                ButtonSegment(
+                  value: 1,
+                  icon: Icon(Icons.bookmark_border_rounded),
+                  label: Text('Đã lưu'),
+                ),
+              ],
+              selected: {_selectedTabIndex},
+              showSelectedIcon: false,
+              onSelectionChanged: (selection) {
+                setState(() => _selectedTabIndex = selection.first);
+              },
+            ),
+          ),
+          Expanded(
+            child: IndexedStack(
+              index: _selectedTabIndex,
+              children: [
+                _buildApplicationsTab(),
+                const WorkerSavedJobsScreen(embedded: true),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
+  Widget _buildApplicationsTab() {
+    return RefreshIndicator(
+      onRefresh: _loadApplications,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          if (_loading)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_error != null)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: _ErrorView(message: _error!, onRetry: _loadApplications),
+            )
+          else if (_applications.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: _EmptyView(),
+            )
+          else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-              sliver: SliverToBoxAdapter(
-                child: Text(
-                  'Theo dõi các công việc bạn đã ứng tuyển.',
-                  style: TextStyle(color: Colors.grey.shade600),
-                ),
+              padding: const EdgeInsets.fromLTRB(20, 2, 20, 28),
+              sliver: SliverList.separated(
+                itemCount: _applications.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                itemBuilder: (context, index) {
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => WorkerApplicationDetailScreen(
+                            applicationId: _applications[index].id,
+                          ),
+                        ),
+                      );
+
+                      if (mounted) {
+                        _loadApplications();
+                      }
+                    },
+                    child: _ApplicationCard(
+                      application: _applications[index],
+                      onChat: () => _openChat(_applications[index].id),
+                      openingChat:
+                          _openingChatApplicationId == _applications[index].id,
+                    ),
+                  );
+                },
               ),
             ),
-
-            if (_loading)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error != null)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _ErrorView(message: _error!, onRetry: _loadApplications),
-              )
-            else if (_applications.isEmpty)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: _EmptyView(),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-                sliver: SliverList.separated(
-                  itemCount: _applications.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    return GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => WorkerApplicationDetailScreen(
-                              applicationId: _applications[index].id,
-                            ),
-                          ),
-                        );
-
-                        if (mounted) {
-                          _loadApplications();
-                        }
-                      },
-                      child: _ApplicationCard(
-                        application: _applications[index],
-                        onChat: () => _openChat(_applications[index].id),
-                        openingChat:
-                            _openingChatApplicationId ==
-                            _applications[index].id,
-                      ),
-                    );
-                  },
-                ),
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }

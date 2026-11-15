@@ -8,6 +8,7 @@ import { AdminLayout } from '../components/layout/AdminLayout';
 import { UserListPage } from '../pages/users/UserListPage';
 import { JobListPage } from '../pages/jobs/JobListPage';
 import { NotFoundPage } from '../pages/not-found/NotFoundPage';
+import { ServiceCommercePage } from '../pages/service-commerce/ServiceCommercePage';
 
 export const AppRoutes: React.FC = () => {
   return (
@@ -22,6 +23,7 @@ export const AppRoutes: React.FC = () => {
           <Route path="/employers" element={<EmployerListPage />} />
           <Route path="/users" element={<UserListPage />} />
           <Route path="/jobs" element={<JobListPage />} />
+          <Route path="/service-commerce" element={<ServiceCommercePage />} />
         </Route>
       </Route>
 

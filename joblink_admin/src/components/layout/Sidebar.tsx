@@ -9,6 +9,7 @@ export const Sidebar: React.FC = () => {
     { path: '/employers', label: '🏢 Xác minh NTD' },
     { path: '/users', label: '👥 Quản lý User' },
     { path: '/jobs', label: '📝 Quản lý Tin tuyển dụng' },
+    { path: '/service-commerce', label: '💳 Dịch vụ & thanh toán' },
   ];
 
   return (

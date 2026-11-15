@@ -24,6 +24,7 @@ model User {
   notifications        Notification[]
   pushTokens           PushToken[]
   reports              Report[]
+  entitlementLedgerEntries ServiceEntitlementLedger[] @relation("ServiceEntitlementLedgerActor")
   workerProfile        WorkerProfile?
 
   @@map("users")
@@ -83,6 +84,8 @@ model EmployerProfile {
   phone                         String?            @db.VarChar(20)
   user                          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   jobs                          Job[]
+  serviceOrders                 ServiceOrder[]
+  serviceEntitlements           EmployerEntitlement[]
 
   @@map("employer_profiles")
 }
@@ -415,6 +418,162 @@ model PushToken {
   @@map("push_tokens")
 }
 
+model ServicePackage {
+  id          String                  @id @default(uuid()) @db.Uuid
+  code        String                  @unique @db.VarChar(60)
+  name        String                  @db.VarChar(120)
+  description String?
+  kind        ServicePackageKind
+  priceVnd    Int                     @map("price_vnd")
+  availableTo EmployerType[]          @default([]) @map("available_to")
+  isActive    Boolean                 @default(true) @map("is_active")
+  sortOrder   Int                     @default(0) @map("sort_order")
+  version     Int                     @default(1)
+  createdAt   DateTime                @default(now()) @map("created_at")
+  updatedAt   DateTime                @updatedAt @map("updated_at")
+  benefits    ServicePackageBenefit[]
+  orders      ServiceOrder[]
+
+  @@index([isActive, sortOrder])
+  @@map("service_packages")
+}
+
+model ServicePackageBenefit {
+  id           String         @id @default(uuid()) @db.Uuid
+  packageId    String         @map("package_id") @db.Uuid
+  key          String         @db.VarChar(80)
+  label        String         @db.VarChar(120)
+  quantity     Int
+  unit         String         @db.VarChar(30)
+  durationDays Int?           @map("duration_days")
+  servicePackage ServicePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@unique([packageId, key])
+  @@map("service_package_benefits")
+}
+
+model ServiceOrder {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  employerProfileId  String                   @map("employer_profile_id") @db.Uuid
+  packageId          String?                  @map("package_id") @db.Uuid
+  idempotencyKey     String                   @map("idempotency_key") @db.VarChar(120)
+  packageCode        String                   @map("package_code") @db.VarChar(60)
+  packageName        String                   @map("package_name") @db.VarChar(120)
+  packageKind        ServicePackageKind       @map("package_kind")
+  packageVersion     Int                      @map("package_version")
+  amountVnd          Int                      @map("amount_vnd")
+  currency           String                   @default("VND") @db.VarChar(3)
+  status             ServiceOrderStatus       @default(PENDING_PAYMENT)
+  cancellationReason String?                  @map("cancellation_reason") @db.VarChar(500)
+  createdAt          DateTime                 @default(now()) @map("created_at")
+  updatedAt          DateTime                 @updatedAt @map("updated_at")
+  paidAt             DateTime?                @map("paid_at")
+  cancelledAt        DateTime?                @map("cancelled_at")
+  employerProfile    EmployerProfile          @relation(fields: [employerProfileId], references: [id], onDelete: Restrict)
+  servicePackage     ServicePackage?          @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  benefits           ServiceOrderBenefit[]
+  transactions       PaymentTransaction[]
+
+  @@unique([employerProfileId, idempotencyKey])
+  @@index([status, createdAt])
+  @@index([employerProfileId, createdAt])
+  @@map("service_orders")
+}
+
+model ServiceOrderBenefit {
+  id           String       @id @default(uuid()) @db.Uuid
+  orderId      String       @map("order_id") @db.Uuid
+  key          String       @db.VarChar(80)
+  label        String       @db.VarChar(120)
+  quantity     Int
+  unit         String       @db.VarChar(30)
+  durationDays Int?         @map("duration_days")
+  order        ServiceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, key])
+  @@map("service_order_benefits")
+}
+
+model PaymentTransaction {
+  id                    String               @id @default(uuid()) @db.Uuid
+  orderId               String               @map("order_id") @db.Uuid
+  providerCode          String               @map("provider_code") @db.VarChar(40)
+  providerTransactionId String?              @map("provider_transaction_id") @db.VarChar(150)
+  idempotencyKey        String               @unique @map("idempotency_key") @db.VarChar(120)
+  amountVnd             Int                  @map("amount_vnd")
+  currency              String               @default("VND") @db.VarChar(3)
+  status                PaymentStatus        @default(PENDING)
+  failureCode           String?              @map("failure_code") @db.VarChar(100)
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+  verifiedAt            DateTime?            @map("verified_at")
+  order                 ServiceOrder         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  webhookEvents         PaymentWebhookEvent[]
+  entitlements          EmployerEntitlement[]
+
+  @@unique([providerCode, providerTransactionId])
+  @@index([status, createdAt])
+  @@index([orderId])
+  @@map("payment_transactions")
+}
+
+model PaymentWebhookEvent {
+  id            String              @id @default(uuid()) @db.Uuid
+  providerCode  String              @map("provider_code") @db.VarChar(40)
+  eventId       String              @map("event_id") @db.VarChar(180)
+  payloadHash   String              @map("payload_hash") @db.VarChar(128)
+  status        WebhookEventStatus  @default(RECEIVED)
+  transactionId String?             @map("transaction_id") @db.Uuid
+  receivedAt    DateTime            @default(now()) @map("received_at")
+  processedAt   DateTime?           @map("processed_at")
+  transaction   PaymentTransaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([providerCode, eventId])
+  @@index([status, receivedAt])
+  @@map("payment_webhook_events")
+}
+
+model EmployerEntitlement {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  employerProfileId   String                    @map("employer_profile_id") @db.Uuid
+  sourceTransactionId String                    @map("source_transaction_id") @db.Uuid
+  key                 String                    @db.VarChar(80)
+  label               String                    @db.VarChar(120)
+  unit                String                    @db.VarChar(30)
+  grantedQuantity     Int                       @map("granted_quantity")
+  remainingQuantity   Int                       @map("remaining_quantity")
+  status              EntitlementStatus         @default(ACTIVE)
+  startsAt            DateTime                  @default(now()) @map("starts_at")
+  expiresAt           DateTime?                 @map("expires_at")
+  createdAt           DateTime                  @default(now()) @map("created_at")
+  employerProfile     EmployerProfile           @relation(fields: [employerProfileId], references: [id], onDelete: Restrict)
+  sourceTransaction   PaymentTransaction        @relation(fields: [sourceTransactionId], references: [id], onDelete: Restrict)
+  ledgerEntries       ServiceEntitlementLedger[]
+
+  @@unique([sourceTransactionId, key])
+  @@index([employerProfileId, key, status])
+  @@index([expiresAt])
+  @@map("employer_entitlements")
+}
+
+model ServiceEntitlementLedger {
+  id             String                @id @default(uuid()) @db.Uuid
+  entitlementId  String                @map("entitlement_id") @db.Uuid
+  actorUserId    String?               @map("actor_user_id") @db.Uuid
+  entryType      EntitlementEntryType  @map("entry_type")
+  quantity       Int
+  balanceAfter   Int                   @map("balance_after")
+  idempotencyKey String                @unique @map("idempotency_key") @db.VarChar(180)
+  reason         String?               @db.VarChar(500)
+  createdAt      DateTime              @default(now()) @map("created_at")
+  entitlement    EmployerEntitlement   @relation(fields: [entitlementId], references: [id], onDelete: Restrict)
+  actor          User?                 @relation("ServiceEntitlementLedgerActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entitlementId, createdAt])
+  @@index([createdAt])
+  @@map("service_entitlement_ledger")
+}
+
 enum UserRole {
   WORKER
   EMPLOYER
@@ -508,4 +667,47 @@ enum DayOfWeek {
   FRIDAY
   SATURDAY
   SUNDAY
+}
+
+enum ServicePackageKind {
+  SERVICE
+  SUBSCRIPTION
+  CREDIT_TOP_UP
+}
+
+enum ServiceOrderStatus {
+  PENDING_PAYMENT
+  PAID
+  CANCELLED
+  EXPIRED
+  REFUNDED
+  PAYMENT_REVIEW_REQUIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  VERIFIED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  VERIFIED
+  REJECTED
+  PROCESSED
+}
+
+enum EntitlementStatus {
+  ACTIVE
+  EXHAUSTED
+  EXPIRED
+  REVOKED
+}
+
+enum EntitlementEntryType {
+  GRANT
+  CONSUME
+  REVOKE
 }

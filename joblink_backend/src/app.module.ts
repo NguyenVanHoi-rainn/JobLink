@@ -17,6 +17,7 @@ import { JobRecommendationsModule } from './job-recommendations/job-recommendati
 import {
   WorkerProfilesModule,
 } from './worker-profiles/worker-profiles.module.js';
+import { ServiceCommerceModule } from './service-commerce/service-commerce.module.js';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import {
     NotificationsModule,
     SavedJobsModule,
     JobRecommendationsModule,
+    ServiceCommerceModule,
   ],
   controllers: [AppController],
   providers: [AppService],

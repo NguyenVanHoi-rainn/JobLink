@@ -15,6 +15,8 @@ class Job {
   final String? startTime;
   final String? endTime;
   final List<String> workDays;
+  final String? categoryId;
+  final DateTime? createdAt;
 
   final bool urgent;
   final DateTime? urgentUntil;
@@ -49,6 +51,8 @@ class Job {
     this.startTime,
     this.endTime,
     this.workDays = const [],
+    this.categoryId,
+    this.createdAt,
     this.urgent = false,
     this.urgentUntil,
     this.cvRequired = false,
@@ -95,6 +99,9 @@ class Job {
     final category = json['category'];
 
     String? categoryName;
+    final categoryId =
+        json['categoryId']?.toString() ??
+        (category is Map ? category['id']?.toString() : null);
 
     if (category is Map) {
       categoryName = category['name']?.toString();
@@ -153,6 +160,7 @@ class Job {
     final deadline = _parseDateTime(json['deadline']);
 
     final urgentUntil = _parseDateTime(json['urgentUntil']);
+    final createdAt = _parseDateTime(json['createdAt']);
 
     // =====================================================
     // CREATE MODEL
@@ -209,6 +217,10 @@ class Job {
       endTime: _parseClockTime(json['endTime']),
 
       workDays: workDays,
+
+      categoryId: categoryId,
+
+      createdAt: createdAt,
 
       urgent: json['urgent'] == true,
 
@@ -449,6 +461,23 @@ class Job {
     }
 
     return 'Chưa cập nhật địa điểm';
+  }
+
+  String get postedAgoText {
+    if (createdAt == null) {
+      return '';
+    }
+
+    final days = DateTime.now().difference(createdAt!.toLocal()).inDays;
+    if (days <= 0) return 'Vừa đăng';
+    if (days == 1) return 'Đăng hôm qua';
+    if (days < 7) return 'Đăng $days ngày trước';
+
+    final weeks = (days / 7).floor();
+    if (weeks < 5) return 'Đăng $weeks tuần trước';
+
+    final months = (days / 30).floor();
+    return 'Đăng $months tháng trước';
   }
 
   String get cvText {
