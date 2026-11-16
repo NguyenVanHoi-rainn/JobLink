@@ -53,6 +53,10 @@ export class CreateJobDto {
   @IsNotEmpty()
   description: string;
 
+  @IsOptional()
+  @IsString()
+  requirements?: string;
+
   @IsUUID('4')
   categoryId: string;
 

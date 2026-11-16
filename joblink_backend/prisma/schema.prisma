@@ -177,6 +177,7 @@ model Job {
   categoryId      String              @map("category_id") @db.Uuid
   title           String              @db.VarChar(255)
   description     String
+  requirements    String?
   salary          Decimal?            @db.Decimal(15, 2)
   location        String              @db.VarChar(255)
   latitude        Decimal?            @db.Decimal(10, 7)

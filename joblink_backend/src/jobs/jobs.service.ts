@@ -485,6 +485,8 @@ export class JobsService {
 
           description: dto.description.trim(),
 
+          requirements: this.normalizeNullableText(dto.requirements ?? ''),
+
           // ===========================================
           // SALARY
           // ===========================================
@@ -806,6 +808,13 @@ export class JobsService {
 
           ...(dto.description !== undefined && {
             description: dto.description.trim(),
+          }),
+
+          ...(dto.requirements !== undefined && {
+            requirements:
+              dto.requirements === null
+                ? null
+                : this.normalizeNullableText(dto.requirements),
           }),
 
           ...(dto.categoryId !== undefined && {

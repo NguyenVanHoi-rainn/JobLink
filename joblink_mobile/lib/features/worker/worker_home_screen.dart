@@ -18,6 +18,7 @@ import '../auth/login_screen.dart';
 
 import 'job_detail_screen.dart';
 import 'worker_activity_screen.dart';
+import 'worker_assistant_screen.dart';
 import 'worker_messages_screen.dart';
 import 'worker_notifications_screen.dart';
 import 'worker_profile_screen.dart';
@@ -2388,6 +2389,10 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
 
                   _buildQuickFilters(),
 
+                  const SizedBox(height: 12),
+
+                  _buildAssistantCta(),
+
                   // ===============================
                   // AI
                   // ===============================
@@ -2671,6 +2676,83 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildAssistantCta() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) =>
+                  WorkerAssistantScreen(guestMode: widget.guestMode),
+            ),
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: const LinearGradient(
+              colors: [Color(0xFFEFF4FF), Color(0xFFF7F2FF)],
+            ),
+            border: Border.all(color: const Color(0xFFDCE6FF)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2563EB).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(
+                  Icons.bolt_rounded,
+                  color: Color(0xFF2563EB),
+                ),
+              ),
+              const SizedBox(width: 11),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Thử tìm việc cùng Chớp nhé!',
+                      style: TextStyle(
+                        color: Color(0xFF172554),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'Nói điều bạn đang tìm, Chớp sẽ gợi ý việc phù hợp',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Color(0xFF64748B),
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 5),
+              const Icon(
+                Icons.arrow_forward_ios_rounded,
+                color: Color(0xFF2563EB),
+                size: 15,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

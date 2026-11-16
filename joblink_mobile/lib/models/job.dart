@@ -2,6 +2,7 @@ class Job {
   final String id;
   final String title;
   final String? description;
+  final String? requirements;
 
   final double? salary;
   final String? salaryType;
@@ -41,6 +42,7 @@ class Job {
     required this.id,
     required this.title,
     this.description,
+    this.requirements,
     this.salary,
     this.salaryType,
     this.location,
@@ -197,6 +199,7 @@ class Job {
       title: json['title']?.toString() ?? 'Công việc',
 
       description: json['description']?.toString(),
+      requirements: json['requirements']?.toString(),
 
       salary: _toDouble(json['salary']),
 

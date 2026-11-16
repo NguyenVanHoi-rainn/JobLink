@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../services/employer_job_service.dart';
+import 'employer_job_form_widgets.dart';
+import 'job_draft_helper.dart';
 import 'job_location_picker_screen.dart';
 
 class EmployerCreateJobScreen extends StatefulWidget {
@@ -19,6 +21,8 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
 
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
+  final TextEditingController _requirementsController =
+      TextEditingController();
   final TextEditingController _salaryController = TextEditingController();
   final TextEditingController _locationController = TextEditingController();
 
@@ -61,6 +65,7 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
   void dispose() {
     _titleController.dispose();
     _descriptionController.dispose();
+    _requirementsController.dispose();
     _salaryController.dispose();
     _locationController.dispose();
     super.dispose();
@@ -159,6 +164,38 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
     });
   }
 
+  Future<void> _suggestDraftText() async {
+    final category = _categories
+        .where((item) => item['id']?.toString() == _categoryId)
+        .map((item) => item['name']?.toString() ?? '')
+        .firstOrNull;
+    final suggestion = JobDraftHelper.compose(
+      title: _titleController.text,
+      category: category ?? '',
+      location: _locationController.text,
+      salary: _salaryController.text,
+      salaryType: _salaryType,
+      shiftType: _shiftType,
+      startTime: _formatTime(_startTime),
+      endTime: _formatTime(_endTime),
+      workDays: _orderedWorkDays().map((day) => _days[day] ?? day).toList(),
+      skills: _skills
+          .where((skill) => _selectedSkillIds.contains(skill['id']?.toString()))
+          .map((skill) => skill['name']?.toString() ?? '')
+          .toList(),
+    );
+
+    final useSuggestion = await showEmployerJobDraftPreview(
+      context,
+      suggestion,
+    );
+    if (useSuggestion && mounted) {
+      _descriptionController.text = suggestion.description;
+      _requirementsController.text = suggestion.requirements;
+      FocusScope.of(context).unfocus();
+    }
+  }
+
   Future<void> _submit({required bool publishAfterCreate}) async {
     if (_submitting) return;
 
@@ -200,6 +237,7 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
       final created = await _service.createJob(
         title: _titleController.text,
         description: _descriptionController.text,
+        requirements: _requirementsController.text,
         categoryId: _categoryId!,
         salary: salary,
         salaryType: _salaryType,
@@ -343,6 +381,7 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
           const SizedBox(height: 14),
           _section(
             title: 'Thông tin công việc',
+            subtitle: 'Mô tả rõ vị trí và tiêu chí để ứng viên dễ nắm bắt.',
             children: [
               TextFormField(
                 controller: _titleController,
@@ -361,7 +400,8 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
               TextFormField(
                 controller: _descriptionController,
                 minLines: 4,
-                maxLines: 7,
+                maxLines: 8,
+                keyboardType: TextInputType.multiline,
                 decoration: _inputDecoration(
                   label: 'Mô tả công việc *',
                   icon: Icons.description_outlined,
@@ -372,6 +412,39 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
                   }
                   return null;
                 },
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _requirementsController,
+                minLines: 3,
+                maxLines: 7,
+                keyboardType: TextInputType.multiline,
+                decoration: _inputDecoration(
+                  label: 'Yêu cầu ứng tuyển (không bắt buộc)',
+                  icon: Icons.checklist_rounded,
+                  helper:
+                      'Nêu kinh nghiệm, kỹ năng, chứng chỉ hoặc tiêu chí phù hợp.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _suggestDraftText,
+                icon: const Icon(Icons.edit_note_rounded),
+                label: const Text('Tạo gợi ý mô tả và yêu cầu'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 46),
+                  foregroundColor: _primary,
+                  side: const BorderSide(color: Color(0xFFBFDBFE)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                'Gợi ý mẫu tạo tại thiết bị, không dùng AI. Bạn sẽ xem lại '
+                'trước khi áp dụng và có thể chỉnh sửa trước khi đăng.',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
@@ -743,28 +816,10 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
     String? subtitle,
     required List<Widget> children,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.shade200),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title,
-              style:
-              const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-          if (subtitle != null) ...[
-            const SizedBox(height: 3),
-            Text(subtitle,
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
-          ],
-          const SizedBox(height: 14),
-          ...children,
-        ],
-      ),
+    return EmployerJobFormSection(
+      title: title,
+      subtitle: subtitle,
+      children: children,
     );
   }
 
@@ -772,16 +827,13 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
     required String label,
     required IconData icon,
     String? suffix,
+    String? helper,
   }) {
-    return InputDecoration(
-      labelText: label,
-      prefixIcon: Icon(icon),
-      suffixText: suffix,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: Colors.grey.shade300),
-      ),
+    return employerJobInputDecoration(
+      label: label,
+      icon: icon,
+      suffix: suffix,
+      helper: helper,
     );
   }
 

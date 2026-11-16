@@ -17,7 +17,6 @@ import 'employer_job_applications_screen.dart';
 import 'employer_job_detail_screen.dart';
 import 'employer_notifications_screen.dart';
 import 'employer_profile_screen.dart';
-import 'employer_service_commerce_screen.dart';
 
 class EmployerHomeScreen extends StatefulWidget {
   const EmployerHomeScreen({super.key});
@@ -173,14 +172,6 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
     }
 
     await _loadUnreadNotifications();
-  }
-
-  Future<void> _openServiceCommerce() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const EmployerServiceCommerceScreen(),
-      ),
-    );
   }
 
   // =====================================================
@@ -435,12 +426,6 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
         ),
 
         actions: [
-          if (_selectedIndex == 4)
-            IconButton(
-              tooltip: 'Dịch vụ JobLink',
-              onPressed: _openServiceCommerce,
-              icon: const Icon(Icons.workspace_premium_outlined),
-            ),
 
           if (_selectedIndex == 0 || _selectedIndex == 1)
             IconButton(

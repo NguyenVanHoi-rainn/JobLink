@@ -54,6 +54,10 @@ export class UpdateJobDto {
   description?: string;
 
   @IsOptional()
+  @IsString()
+  requirements?: string | null;
+
+  @IsOptional()
   @IsUUID('4')
   categoryId?: string;
 

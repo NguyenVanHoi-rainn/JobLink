@@ -44,6 +44,7 @@ class EmployerJobService {
   Future<Map<String, dynamic>> createJob({
     required String title,
     required String description,
+    String requirements = '',
     required String categoryId,
 
     required double salary,
@@ -70,6 +71,9 @@ class EmployerJobService {
     final data = <String, dynamic>{
       'title': title.trim(),
       'description': description.trim(),
+      'requirements': requirements.trim().isEmpty
+          ? null
+          : requirements.trim(),
       'categoryId': categoryId,
 
       'salary': salary,
@@ -121,6 +125,7 @@ class EmployerJobService {
     required String jobId,
     String? title,
     String? description,
+    String? requirements,
     String? categoryId,
 
     double? salary,
@@ -155,6 +160,11 @@ class EmployerJobService {
 
     if (description != null) {
       data['description'] = description.trim();
+    }
+
+    if (requirements != null) {
+      data['requirements'] =
+          requirements.trim().isEmpty ? null : requirements.trim();
     }
 
     if (categoryId != null) {
