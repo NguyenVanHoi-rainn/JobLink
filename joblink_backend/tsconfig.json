@@ -42,7 +42,6 @@
     "test",
     "generated",
     "jest.config.ts",
-    "prisma.config.ts",
-    "**/*.spec.ts"
+    "prisma.config.ts"
   ]
 }

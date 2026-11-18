@@ -353,8 +353,9 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
   Timer? _searchDebounce;
   Timer? _aiAutoScrollTimer;
 
+  static const int _aiVirtualOffset = 10000;
   int _requestSerial = 0;
-  int _aiPageIndex = 0;
+  int _aiPageIndex = _aiVirtualOffset;
 
   // =====================================================
   // DATA
@@ -668,10 +669,11 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
         if (!mounted || !_aiPageController.hasClients) return;
         final currentCount = _visibleRecommendations.take(5).length;
         if (currentCount < 2) return;
-        final nextIndex = (_aiPageIndex + 1) % currentCount;
+
+        final nextPage = (_aiPageController.page?.round() ?? _aiPageIndex) + 1;
         _aiPageController.animateToPage(
-          nextIndex,
-          duration: const Duration(milliseconds: 420),
+          nextPage,
+          duration: const Duration(milliseconds: 450),
           curve: Curves.easeInOut,
         );
       });
@@ -843,39 +845,39 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
   // RECOMMENDATION ORDER
   // =====================================================
 
+  // List<Job> get _displayJobs {
+  //   if (!_aiEnabled || _recommendations.isEmpty || _sort != 'NEWEST') {
+  //     return _jobs;
+  //   }
+  //
+  //   final jobsById = <String, Job>{for (final job in _jobs) job.id: job};
+  //
+  //   final result = <Job>[];
+  //
+  //   final added = <String>{};
+  //
+  //   for (final recommendation in _recommendations) {
+  //     final job = jobsById[recommendation.job.id];
+  //
+  //     if (job == null) {
+  //       continue;
+  //     }
+  //
+  //     if (added.add(job.id)) {
+  //       result.add(job);
+  //     }
+  //   }
+  //
+  //   for (final job in _jobs) {
+  //     if (added.add(job.id)) {
+  //       result.add(job);
+  //     }
+  //   }
+  //
+  //   return result;
+  // }
   List<Job> get _displayJobs {
-    if (!_aiEnabled || _recommendations.isEmpty) {
-      return _jobs;
-    }
-
-    final jobsById = <String, Job>{for (final job in _jobs) job.id: job};
-
-    final result = <Job>[];
-
-    final added = <String>{};
-
-    // Job AI đưa lên trước.
-    for (final recommendation in _recommendations) {
-      final job = jobsById[recommendation.job.id];
-
-      if (job == null) {
-        continue;
-      }
-
-      if (added.add(job.id)) {
-        result.add(job);
-      }
-    }
-
-    // Không ẩn những Job AI
-    // đánh giá thấp / chưa đánh giá.
-    for (final job in _jobs) {
-      if (added.add(job.id)) {
-        result.add(job);
-      }
-    }
-
-    return result;
+    return _jobs;
   }
 
   List<JobRecommendation> get _visibleRecommendations {
@@ -1977,7 +1979,7 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
                                   onSelected: (selected) {
                                     setSheetState(() {
                                       distance = selected ? km : null;
-                                      if (selected) nearMe = false;
+                                      nearMe = selected && latitude != null;
                                     });
                                   },
                                 ),
@@ -2408,15 +2410,16 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
                     const SizedBox(height: 12),
 
                     SizedBox(
-                      height: 205,
+                      height: 228,
                       child: PageView.builder(
                         controller: _aiPageController,
-                        itemCount: aiItems.length,
+                        itemCount: aiItems.length < 2 ? aiItems.length : null,
                         onPageChanged: (index) {
                           _aiPageIndex = index;
                         },
                         itemBuilder: (context, index) {
-                          final recommendation = aiItems[index];
+                          final realIndex = index % aiItems.length;
+                          final recommendation = aiItems[realIndex];
                           return Padding(
                             padding: const EdgeInsets.only(right: 10),
                             child: _AiJobCard(
@@ -3938,97 +3941,74 @@ class _AiJobCard extends StatelessWidget {
 
     return Material(
       color: Colors.white,
-
       borderRadius: BorderRadius.circular(18),
-
       child: InkWell(
         onTap: onTap,
-
         borderRadius: BorderRadius.circular(18),
-
         child: Container(
           padding: const EdgeInsets.all(12),
-
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-
             border: Border.all(
               color: const Color(0xFF7C3AED).withValues(alpha: 0.22),
             ),
-
             gradient: LinearGradient(
               colors: [
                 Colors.white,
-
                 const Color(0xFF7C3AED).withValues(alpha: 0.025),
               ],
-
               begin: Alignment.topLeft,
-
               end: Alignment.bottomRight,
             ),
           ),
-
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
                     width: 40,
                     height: 40,
-
                     decoration: BoxDecoration(
                       color: const Color(0xFF7C3AED).withValues(alpha: 0.09),
-
                       borderRadius: BorderRadius.circular(13),
                     ),
-
                     child: const Icon(
                       Icons.auto_awesome_rounded,
-
                       color: Color(0xFF7C3AED),
                     ),
                   ),
-
                   const SizedBox(width: 10),
-
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-
                       children: [
                         Text(
                           job.title,
-
-                          maxLines: 2,
-
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-
                           style: const TextStyle(
                             fontSize: 14.5,
-
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-
-                        const SizedBox(height: 4),
-
+                        const SizedBox(height: 3),
                         Text(
                           job.employerName ?? 'Nhà tuyển dụng',
-
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Colors.grey.shade600,
-
                             fontSize: 12.5,
                           ),
                         ),
                       ],
                     ),
                   ),
-
-                  Column(
+                  const SizedBox(width: 6),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -4059,60 +4039,59 @@ class _AiJobCard extends StatelessWidget {
                           padding: EdgeInsets.zero,
                           icon: saving
                               ? const SizedBox(
-                                  width: 15,
-                                  height: 15,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                            ),
+                          )
                               : Icon(
-                                  isSaved
-                                      ? Icons.bookmark_rounded
-                                      : Icons.bookmark_border_rounded,
-                                  size: 20,
-                                  color: isSaved
-                                      ? const Color(0xFF7C3AED)
-                                      : Colors.grey.shade600,
-                                ),
+                            isSaved
+                                ? Icons.bookmark_rounded
+                                : Icons.bookmark_border_rounded,
+                            size: 20,
+                            color: isSaved
+                                ? const Color(0xFF7C3AED)
+                                : Colors.grey.shade600,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ],
               ),
-
-              const SizedBox(height: 9),
-
-              _JobInfoRow(
-                icon: Icons.payments_outlined,
-
-                text: job.salaryText,
-
-                highlighted: true,
-              ),
-
-              const SizedBox(height: 5),
-
-              _JobInfoRow(
-                icon: Icons.location_on_outlined,
-
-                text: job.locationDistanceText,
-              ),
-
-              if (recommendation.reasons.isNotEmpty) ...[
-                const SizedBox(height: 8),
-
-                Wrap(
-                  spacing: 7,
-
-                  runSpacing: 7,
-
-                  children: recommendation.reasons
-                      .take(2)
-                      .map((reason) => _JobTag(text: reason, ai: true))
-                      .toList(),
+              const SizedBox(height: 8),
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _JobInfoRow(
+                        icon: Icons.payments_outlined,
+                        text: job.salaryText,
+                        highlighted: true,
+                      ),
+                      const SizedBox(height: 4),
+                      _JobInfoRow(
+                        icon: Icons.location_on_outlined,
+                        text: job.locationDistanceText,
+                      ),
+                      if (recommendation.reasons.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: recommendation.reasons
+                              .take(2)
+                              .map((reason) => _JobTag(text: reason, ai: true))
+                              .toList(),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -4289,12 +4268,11 @@ class _JobTag extends StatelessWidget {
 
       child: Text(
         text,
-
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: color,
-
           fontSize: 10.8,
-
           fontWeight: FontWeight.w600,
         ),
       ),

@@ -5,7 +5,7 @@ class ApiConstants {
 
   static const String _apiHost = String.fromEnvironment(
     'JOBLINK_API_HOST',
-    defaultValue: '192.168.1.25',
+    defaultValue: '192.168.1.31',
   );
   static const String _configuredBaseUrl = String.fromEnvironment(
     'JOBLINK_API_BASE_URL',

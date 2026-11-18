@@ -187,7 +187,7 @@ class JobService {
         <String>[];
 
     if (cleanWorkDays.isNotEmpty) {
-      query['workDays'] = cleanWorkDays;
+      query['workDays'] = cleanWorkDays.join(',');
     }
 
     // ===================================================
@@ -199,7 +199,7 @@ class JobService {
         <String>[];
 
     if (cleanSkillIds.isNotEmpty) {
-      query['skillIds'] = cleanSkillIds;
+      query['skillIds'] = cleanSkillIds.join(',');
     }
 
     // ===================================================

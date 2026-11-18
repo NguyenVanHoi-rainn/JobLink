@@ -1,4 +1,4 @@
-import 'package:dio/dio.dart';
+﻿import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -233,7 +233,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       if (!mounted) return null;
       setState(() => _cvs = cvs);
       final uploaded = cvs.where(
-        (cv) => cv['fileName']?.toString() == file.name,
+            (cv) => cv['fileName']?.toString() == file.name,
       );
       final cvId = uploaded.isNotEmpty
           ? uploaded.first['id']?.toString()
@@ -369,16 +369,16 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
             onPressed: _saving ? null : _toggleSaved,
             icon: _saving
                 ? const SizedBox(
-                    width: 21,
-                    height: 21,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+              width: 21,
+              height: 21,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
                 : Icon(
-                    _isSaved
-                        ? Icons.bookmark_rounded
-                        : Icons.bookmark_border_rounded,
-                    color: _isSaved ? primaryColor : null,
-                  ),
+              _isSaved
+                  ? Icons.bookmark_rounded
+                  : Icons.bookmark_border_rounded,
+              color: _isSaved ? primaryColor : null,
+            ),
           ),
           const SizedBox(width: 8),
         ],
@@ -458,9 +458,9 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                           children: [
                             TileLayer(
                               urlTemplate:
-                                  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                               userAgentPackageName:
-                                  'com.joblink.joblink_mobile',
+                              'com.joblink.joblink_mobile',
                             ),
                             MarkerLayer(
                               markers: [
@@ -591,56 +591,56 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                 title: 'Công việc tương tự',
                 child: _loadingSimilarJobs
                     ? const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(14),
-                          child: CircularProgressIndicator(),
-                        ),
-                      )
+                  child: Padding(
+                    padding: EdgeInsets.all(14),
+                    child: CircularProgressIndicator(),
+                  ),
+                )
                     : _similarJobsError != null
                     ? Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _similarJobsError!,
-                              style: TextStyle(color: Colors.grey.shade700),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Tải lại',
-                            onPressed: _loadSimilarJobs,
-                            icon: const Icon(Icons.refresh_rounded),
-                          ),
-                        ],
-                      )
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _similarJobsError!,
+                        style: TextStyle(color: Colors.grey.shade700),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Tải lại',
+                      onPressed: _loadSimilarJobs,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                )
                     : SizedBox(
-                        height: 136,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: _similarJobs.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(width: 10),
-                          itemBuilder: (context, index) {
-                            final similarJob = _similarJobs[index];
-                            return SizedBox(
-                              width: 235,
-                              child: _SimilarJobCard(
-                                job: similarJob,
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          JobDetailScreen(
-                                            job: similarJob,
-                                            guestMode: widget.guestMode,
-                                          ),
+                  height: 136,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _similarJobs.length,
+                    separatorBuilder: (_, _) =>
+                    const SizedBox(width: 10),
+                    itemBuilder: (context, index) {
+                      final similarJob = _similarJobs[index];
+                      return SizedBox(
+                        width: 235,
+                        child: _SimilarJobCard(
+                          job: similarJob,
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    JobDetailScreen(
+                                      job: similarJob,
+                                      guestMode: widget.guestMode,
                                     ),
-                                  );
-                                },
                               ),
                             );
                           },
                         ),
-                      ),
+                      );
+                    },
+                  ),
+                ),
               ),
             ],
           ],
@@ -663,7 +663,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
             height: 54,
             child: FilledButton.icon(
               onPressed:
-                  _loadingState || _applying || _uploadingCv || _alreadyApplied
+              _loadingState || _applying || _uploadingCv || _alreadyApplied
                   ? null
                   : _apply,
               style: FilledButton.styleFrom(
@@ -674,25 +674,25 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
               ),
               icon: _applying || _uploadingCv
                   ? const SizedBox(
-                      width: 21,
-                      height: 21,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
+                width: 21,
+                height: 21,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
                   : Icon(
-                      _alreadyApplied
-                          ? Icons.check_circle_outline_rounded
-                          : Icons.send_rounded,
-                    ),
+                _alreadyApplied
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.send_rounded,
+              ),
               label: Text(
                 _alreadyApplied
                     ? 'Đã ứng tuyển'
                     : job.cvRequired
                     ? _uploadingCv
-                          ? 'Đang tải CV...'
-                          : 'Chọn CV và ứng tuyển'
+                    ? 'Đang tải CV...'
+                    : 'Chọn CV và ứng tuyển'
                     : 'Ứng tuyển ngay',
                 style: const TextStyle(
                   fontSize: 15,
@@ -1144,3 +1144,4 @@ class _SkillChip extends StatelessWidget {
     );
   }
 }
+

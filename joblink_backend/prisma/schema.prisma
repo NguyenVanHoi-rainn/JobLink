@@ -193,6 +193,13 @@ model Job {
   startTime       DateTime?           @map("start_time") @db.Time(6)
   urgent          Boolean             @default(false)
   urgentUntil     DateTime?           @map("urgent_until")
+  workType        WorkType?           @map("work_type")
+  flexibleSchedule Boolean            @default(false) @map("flexible_schedule")
+  payoutFrequency PayoutFrequency?    @map("payout_frequency")
+  contactPerson   String?             @map("contact_person") @db.VarChar(150)
+  contactPhone    String?             @map("contact_phone") @db.VarChar(20)
+  experienceLevel ExperienceLevel?    @map("experience_level")
+  benefits        String?
   workDays        DayOfWeek[]         @default([]) @map("work_days")
   applications    Application[]
   conversations   Conversation[]
@@ -596,6 +603,27 @@ enum VerificationStatus {
 enum EmployerType {
   COMPANY
   INDIVIDUAL
+}
+
+enum WorkType {
+  PART_TIME
+  FULL_TIME
+  TEMPORARY
+  INTERNSHIP
+}
+
+enum PayoutFrequency {
+  AFTER_SHIFT
+  WEEKLY
+  MONTHLY
+}
+
+enum ExperienceLevel {
+  NO_EXPERIENCE
+  LESS_THAN_1_YEAR
+  ONE_TO_THREE_YEARS
+  THREE_TO_FIVE_YEARS
+  MORE_THAN_FIVE_YEARS
 }
 
 enum JobStatus {

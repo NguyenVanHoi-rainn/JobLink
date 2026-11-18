@@ -67,6 +67,17 @@ class EmployerJobService {
     DateTime? deadline,
 
     List<String> skillIds = const [],
+
+    // ====================================================
+    // NEW FIELDS (gói/thanh toán, liên hệ, phúc lợi)
+    // ====================================================
+    String? workType,
+    bool? flexibleSchedule,
+    String? payoutFrequency,
+    String? contactPerson,
+    String? contactPhone,
+    String? experienceLevel,
+    String? benefits,
   }) async {
     final data = <String, dynamic>{
       'title': title.trim(),
@@ -89,6 +100,18 @@ class EmployerJobService {
       'urgent': urgent,
 
       'cvRequired': cvRequired,
+
+      // ====================================================
+      // NEW FIELDS (gói/thanh toán, liên hệ, phúc lợi)
+      // ====================================================
+
+      'workType': workType,
+      'flexibleSchedule': flexibleSchedule,
+      'payoutFrequency': payoutFrequency,
+      'contactPerson': contactPerson,
+      'contactPhone': contactPhone,
+      'experienceLevel': experienceLevel,
+      'benefits': benefits,
 
       'skillIds': skillIds,
     };
@@ -151,6 +174,17 @@ class EmployerJobService {
 
     bool clearDeadline = false,
     bool clearUrgentUntil = false,
+
+    // ====================================================
+    // NEW FIELDS (gói/thanh toán, liên hệ, phúc lợi)
+    // ====================================================
+    String? workType,
+    bool? flexibleSchedule,
+    String? payoutFrequency,
+    String? contactPerson,
+    String? contactPhone,
+    String? experienceLevel,
+    String? benefits,
   }) async {
     final data = <String, dynamic>{};
 

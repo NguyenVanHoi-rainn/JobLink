@@ -31,6 +31,24 @@ export type ShiftTypeDto =
   | 'NIGHT'
   | 'FLEXIBLE';
 
+export type WorkTypeDto =
+  | 'PART_TIME'
+  | 'FULL_TIME'
+  | 'TEMPORARY'
+  | 'INTERNSHIP';
+
+export type PayoutFrequencyDto =
+  | 'AFTER_SHIFT'
+  | 'WEEKLY'
+  | 'MONTHLY';
+
+export type ExperienceLevelDto =
+  | 'NO_EXPERIENCE'
+  | 'LESS_THAN_1_YEAR'
+  | 'ONE_TO_THREE_YEARS'
+  | 'THREE_TO_FIVE_YEARS'
+  | 'MORE_THAN_FIVE_YEARS';
+
 export type JobDayOfWeekDto =
   | 'MONDAY'
   | 'TUESDAY'
@@ -175,4 +193,59 @@ export class CreateJobDto {
     },
   )
   skillIds?: string[];
+
+  // ====================================================
+  // WORK TYPE & SHIFT
+  // ====================================================
+
+  @IsOptional()
+  @IsIn([
+    'PART_TIME',
+    'FULL_TIME',
+    'TEMPORARY',
+    'INTERNSHIP',
+  ])
+  workType?: WorkTypeDto;
+
+  @IsOptional()
+  @IsBoolean()
+  flexibleSchedule?: boolean;
+
+  // ====================================================
+  // PAYOUT & CONTACT
+  // ====================================================
+
+  @IsOptional()
+  @IsIn([
+    'AFTER_SHIFT',
+    'WEEKLY',
+    'MONTHLY',
+  ])
+  payoutFrequency?: PayoutFrequencyDto;
+
+  @IsOptional()
+  @IsString()
+  contactPerson?: string;
+
+  @IsOptional()
+  @IsString()
+  contactPhone?: string;
+
+  // ====================================================
+  // EXPERIENCE & BENEFITS
+  // ====================================================
+
+  @IsOptional()
+  @IsIn([
+    'NO_EXPERIENCE',
+    'LESS_THAN_1_YEAR',
+    'ONE_TO_THREE_YEARS',
+    'THREE_TO_FIVE_YEARS',
+    'MORE_THAN_FIVE_YEARS',
+  ])
+  experienceLevel?: ExperienceLevelDto;
+
+  @IsOptional()
+  @IsString()
+  benefits?: string;
 }

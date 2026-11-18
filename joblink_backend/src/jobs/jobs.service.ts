@@ -405,6 +405,54 @@ export class JobsService {
     return `${hours}:${minutes}`;
   }
 
+  private getNormalizedHourlySalary(job: {
+    salary: any;
+    salaryType: string;
+    startTime: Date | null;
+    endTime: Date | null;
+    workDays: string[];
+  }): number | null {
+    if (job.salary === null || job.salary === undefined) return null;
+    const amount = Number(job.salary);
+    if (Number.isNaN(amount)) return null;
+
+    let shiftHours = 0;
+    if (job.startTime && job.endTime) {
+      const startMins =
+        job.startTime.getUTCHours() * 60 + job.startTime.getUTCMinutes();
+      let endMins =
+        job.endTime.getUTCHours() * 60 + job.endTime.getUTCMinutes();
+      if (endMins <= startMins) endMins += 24 * 60;
+      shiftHours = (endMins - startMins) / 60;
+    }
+
+    switch (job.salaryType) {
+      case 'HOURLY':
+        return amount;
+
+      case 'SHIFT': {
+        const hours = shiftHours > 0 ? shiftHours : 4;
+        return amount / hours;
+      }
+
+      case 'DAILY': {
+        const hours = shiftHours > 0 ? shiftHours : 8;
+        return amount / hours;
+      }
+
+      case 'MONTHLY': {
+        const hoursPerDay = shiftHours > 0 ? shiftHours : 8;
+        const daysPerWeek = job.workDays?.length > 0 ? job.workDays.length : 6;
+        const monthlyHours = hoursPerDay * daysPerWeek * 4.33;
+        return amount / monthlyHours;
+      }
+
+      case 'FIXED':
+      default:
+        return -1;
+    }
+  }
+
   // =====================================================
   // CREATE JOB
   // =====================================================
@@ -537,6 +585,14 @@ export class JobsService {
           // ===========================================
 
           deadline: dto.deadline ? new Date(dto.deadline) : null,
+
+          workType: dto.workType ?? null,
+          flexibleSchedule: dto.flexibleSchedule ?? false,
+          payoutFrequency: dto.payoutFrequency ?? null,
+          contactPerson: dto.contactPerson ?? null,
+          contactPhone: dto.contactPhone ?? null,
+          experienceLevel: dto.experienceLevel ?? null,
+          benefits: dto.benefits ?? null,
 
           status: 'DRAFT',
         },
@@ -896,6 +952,14 @@ export class JobsService {
           ...(dto.deadline !== undefined && {
             deadline: dto.deadline === null ? null : new Date(dto.deadline),
           }),
+
+          ...(dto.workType !== undefined && { workType: dto.workType }),
+          ...(dto.flexibleSchedule !== undefined && { flexibleSchedule: dto.flexibleSchedule }),
+          ...(dto.payoutFrequency !== undefined && { payoutFrequency: dto.payoutFrequency }),
+          ...(dto.contactPerson !== undefined && { contactPerson: dto.contactPerson }),
+          ...(dto.contactPhone !== undefined && { contactPhone: dto.contactPhone }),
+          ...(dto.experienceLevel !== undefined && { experienceLevel: dto.experienceLevel }),
+          ...(dto.benefits !== undefined && { benefits: dto.benefits }),
         },
       });
 
@@ -1570,10 +1634,7 @@ export class JobsService {
       const priorityDifference =
         Number(this.getPublicEmployerTrustInfo(b.employer).isVip) -
         Number(this.getPublicEmployerTrustInfo(a.employer).isVip);
-      if (priorityDifference !== 0) {
-        return priorityDifference;
-      }
-
+      if (priorityDifference !== 0) return priorityDifference;
       return b.createdAt.getTime() - a.createdAt.getTime();
     });
 
@@ -1584,19 +1645,14 @@ export class JobsService {
 
       case JobSortDto.SALARY_ASC:
         result.sort((a, b) => {
-          if (a.salary === null && b.salary === null) {
-            return 0;
-          }
+          const salA = this.getNormalizedHourlySalary(a);
+          const salB = this.getNormalizedHourlySalary(b);
 
-          if (a.salary === null) {
-            return 1;
-          }
+          if (salA === null && salB === null) return 0;
+          if (salA === null || salA < 0) return 1;
+          if (salB === null || salB < 0) return -1;
 
-          if (b.salary === null) {
-            return -1;
-          }
-
-          return Number(a.salary) - Number(b.salary);
+          return salA - salB;
         });
 
         break;
@@ -1607,19 +1663,14 @@ export class JobsService {
 
       case JobSortDto.SALARY_DESC:
         result.sort((a, b) => {
-          if (a.salary === null && b.salary === null) {
-            return 0;
-          }
+          const salA = this.getNormalizedHourlySalary(a);
+          const salB = this.getNormalizedHourlySalary(b);
 
-          if (a.salary === null) {
-            return 1;
-          }
+          if (salA === null && salB === null) return 0;
+          if (salA === null || salA < 0) return 1;
+          if (salB === null || salB < 0) return -1;
 
-          if (b.salary === null) {
-            return -1;
-          }
-
-          return Number(b.salary) - Number(a.salary);
+          return salB - salA;
         });
 
         break;

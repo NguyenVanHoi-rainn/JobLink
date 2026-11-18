@@ -26,6 +26,7 @@ class Job {
   final DateTime? deadline;
   final String? status;
 
+  final String? employerId;
   final String? employerName;
   final String? employerLogoUrl;
   final String? employerType;
@@ -37,6 +38,17 @@ class Job {
   final int applicationCount;
 
   final List<String> skills;
+
+  // =======================================================
+  // CÁC TRƯỜNG MỚI BỔ SUNG (theo yêu cầu dữ liệu tối thiểu)
+  // =======================================================
+  final String? workType; // PART_TIME, FULL_TIME, TEMPORARY, INTERNSHIP
+  final bool? flexibleSchedule; // Cho phép tự chọn ca làm việc linh hoạt
+  final String? payoutFrequency; // AFTER_SHIFT, WEEKLY, MONTHLY
+  final String? contactPerson; // Người liên hệ trực tiếp
+  final String? contactPhone; // Số điện thoại liên hệ
+  final String? experienceLevel; // Yêu cầu kinh nghiệm
+  final String? benefits; // Danh sách phúc lợi (JSON string)
 
   const Job({
     required this.id,
@@ -60,6 +72,7 @@ class Job {
     this.cvRequired = false,
     this.deadline,
     this.status,
+    this.employerId,
     this.employerName,
     this.employerLogoUrl,
     this.employerType,
@@ -69,6 +82,15 @@ class Job {
     this.employerVerified = false,
     this.applicationCount = 0,
     this.skills = const [],
+
+    // Các trường mới
+    this.workType,
+    this.flexibleSchedule,
+    this.payoutFrequency,
+    this.contactPerson,
+    this.contactPhone,
+    this.experienceLevel,
+    this.benefits,
   });
 
   factory Job.fromJson(Map<String, dynamic> json) {
@@ -235,6 +257,7 @@ class Job {
 
       status: json['status']?.toString(),
 
+      employerId: json['employerId']?.toString(),
       employerName:
           employerName ?? json['companyName']?.toString() ?? 'Nhà tuyển dụng',
 
@@ -255,6 +278,17 @@ class Job {
       categoryName: categoryName,
 
       skills: skills,
+
+      // =======================================================
+      // CÁC TRƯỜNG MỚI BỔ SUNG
+      // =======================================================
+      workType: json['workType']?.toString(),
+      flexibleSchedule: json['flexibleSchedule'] == true,
+      payoutFrequency: json['payoutFrequency']?.toString(),
+      contactPerson: json['contactPerson']?.toString(),
+      contactPhone: json['contactPhone']?.toString(),
+      experienceLevel: json['experienceLevel']?.toString(),
+      benefits: json['benefits']?.toString(),
     );
   }
 
