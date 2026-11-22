@@ -206,7 +206,7 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
   @override
   Widget build(BuildContext context) {
     final active = _appointments
-        .where((item) => item.isConfirmed || (item.isPending && item.isUpcoming))
+        .where((item) => item.isConfirmed || item.isPending)
         .toList();
     final history = _appointments
         .where((item) => !active.contains(item))

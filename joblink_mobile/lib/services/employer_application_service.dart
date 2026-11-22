@@ -59,16 +59,45 @@ class EmployerApplicationService {
     return _extractMap(response.data);
   }
 
-  String resolveFileUrl(String fileUrl) {
-    if (fileUrl.startsWith('http://') || fileUrl.startsWith('https://')) {
-      return fileUrl;
-    }
+  Future<void> createWorkAppointment({
+    required String applicationId,
+    required DateTime appointmentDate,
+    required String location,
+    String? instruction,
+  }) async {
+    await _dio.post(
+      '/employers/me/applications/$applicationId/appointment',
+      data: {
+        'appointmentDate': appointmentDate.toUtc().toIso8601String(),
+        'location': location,
+        if (instruction != null && instruction.trim().isNotEmpty)
+          'instruction': instruction.trim(),
+      },
+    );
+  }
 
+  String resolveFileUrl(String fileUrl) {
     var baseUrl = _dio.options.baseUrl;
     baseUrl = baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '');
 
-    final cleanPath = fileUrl.startsWith('/') ? fileUrl.substring(1) : fileUrl;
+    if (fileUrl.startsWith('http://') || fileUrl.startsWith('https://')) {
+      final parsed = Uri.tryParse(fileUrl);
+      final baseUri = Uri.tryParse(baseUrl);
+      if (parsed != null &&
+          baseUri != null &&
+          (parsed.host == 'localhost' || parsed.host == '127.0.0.1')) {
+        return parsed
+            .replace(
+          scheme: baseUri.scheme,
+          host: baseUri.host,
+          port: baseUri.hasPort ? baseUri.port : null,
+        )
+            .toString();
+      }
+      return fileUrl;
+    }
 
+    final cleanPath = fileUrl.startsWith('/') ? fileUrl.substring(1) : fileUrl;
     return '$baseUrl/$cleanPath';
   }
 

@@ -7,7 +7,9 @@ import 'job_draft_helper.dart';
 import 'job_location_picker_screen.dart';
 
 class EmployerCreateJobScreen extends StatefulWidget {
-  const EmployerCreateJobScreen({super.key});
+  const EmployerCreateJobScreen({super.key, this.initialJob});
+
+  final Map<String, dynamic>? initialJob;
 
   @override
   State<EmployerCreateJobScreen> createState() =>
@@ -85,13 +87,67 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
 
       if (!mounted) return;
 
-      setState(() {
-        _categories = results[0];
-        _skills = results[1];
+      final cats = results[0];
+      final sks = results[1];
+      String? defaultCatId =
+      cats.isNotEmpty ? cats.first['id']?.toString() : null;
 
-        if (_categories.isNotEmpty) {
-          _categoryId = _categories.first['id']?.toString();
+      final seed = widget.initialJob;
+      if (seed != null) {
+        _titleController.text = seed['title']?.toString() ?? '';
+        _descriptionController.text = seed['description']?.toString() ?? '';
+        _requirementsController.text = seed['requirements']?.toString() ?? '';
+        _locationController.text = seed['location']?.toString() ?? '';
+
+        final rawSalary = double.tryParse(seed['salary']?.toString() ?? '');
+        if (rawSalary != null) {
+          _salaryController.text = rawSalary.round().toString();
         }
+
+        final catMap = seed['category'] as Map?;
+        final seedCatId =
+            seed['categoryId']?.toString() ?? catMap?['id']?.toString();
+        if (seedCatId != null &&
+            cats.any((c) => c['id']?.toString() == seedCatId)) {
+          defaultCatId = seedCatId;
+        }
+
+        final sType = seed['salaryType']?.toString();
+        if (sType != null) _salaryType = sType;
+
+        final shType = seed['shiftType']?.toString();
+        if (shType != null) _shiftType = shType;
+
+        _cvRequired = seed['cvRequired'] == true;
+        _latitude = (seed['latitude'] as num?)?.toDouble();
+        _longitude = (seed['longitude'] as num?)?.toDouble();
+
+        final workDays = seed['workDays'];
+        if (workDays is List) {
+          for (final d in workDays) {
+            if (_days.containsKey(d.toString())) {
+              _selectedWorkDays.add(d.toString());
+            }
+          }
+        }
+
+        final jobSkills = seed['jobSkills'];
+        if (jobSkills is List) {
+          for (final item in jobSkills) {
+            if (item is Map) {
+              final sk = item['skill'] as Map?;
+              final sid =
+                  item['skillId']?.toString() ?? sk?['id']?.toString();
+              if (sid != null && sid.isNotEmpty) _selectedSkillIds.add(sid);
+            }
+          }
+        }
+      }
+
+      setState(() {
+        _categories = cats;
+        _skills = sks;
+        _categoryId = defaultCatId;
       });
     } catch (e) {
       if (!mounted) return;

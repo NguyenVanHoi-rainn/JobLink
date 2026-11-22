@@ -29,27 +29,28 @@ class WorkAppointment {
 
   factory WorkAppointment.fromJson(Map<String, dynamic> json) {
     final application = _mapOf(json['application']);
-    final job = _mapOf(application['job']);
-    final employer = _mapOf(job['employer']);
-    final appointmentDate =
-        DateTime.tryParse(json['appointmentDate']?.toString() ?? '');
-    if (appointmentDate == null) {
-      throw const FormatException('Ngày nhận việc không hợp lệ');
-    }
+    final job = _mapOf(application['job']).isNotEmpty
+        ? _mapOf(application['job'])
+        : _mapOf(json['job']);
+    final employer = _mapOf(job['employer']).isNotEmpty
+        ? _mapOf(job['employer'])
+        : _mapOf(json['employer']);
+
+    final rawDate = json['appointmentDate'] ?? json['appointment_date'];
+    final appointmentDate = DateTime.tryParse(rawDate?.toString() ?? '') ?? DateTime.now();
+
+    final rawWorkDays = (job['workDays'] ?? json['workDays']) as List?;
 
     return WorkAppointment(
       id: json['id']?.toString() ?? '',
       appointmentDate: appointmentDate.toLocal(),
-      location: json['location']?.toString() ?? '',
+      location: json['location']?.toString() ?? job['location']?.toString() ?? '',
       status: json['status']?.toString() ?? 'PENDING',
-      jobTitle: job['title']?.toString() ?? 'Công việc',
-      companyName: employer['companyName']?.toString() ?? 'Nhà tuyển dụng',
-      workDays: (job['workDays'] as List?)
-              ?.map((day) => day.toString())
-              .toList() ??
-          const [],
-      startTime: _timeOfDay(job['startTime']),
-      endTime: _timeOfDay(job['endTime']),
+      jobTitle: (job['title'] ?? json['jobTitle'])?.toString() ?? 'Công việc',
+      companyName: (employer['companyName'] ?? json['companyName'])?.toString() ?? 'Nhà tuyển dụng',
+      workDays: rawWorkDays?.map((day) => day.toString()).toList() ?? const [],
+      startTime: _timeOfDay(job['startTime'] ?? json['startTime']),
+      endTime: _timeOfDay(job['endTime'] ?? json['endTime']),
       instruction: json['instruction']?.toString(),
     );
   }

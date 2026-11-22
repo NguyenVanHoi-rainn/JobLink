@@ -8,20 +8,30 @@ class WorkAppointmentService {
 
   Future<List<WorkAppointment>> getMyAppointments() async {
     final response = await _dio.get('/workers/me/appointments');
-    final data = response.data;
-    if (data is! List) {
-      throw const FormatException('Dữ liệu lịch làm việc không hợp lệ');
+    final raw = response.data;
+
+    final List<dynamic> list;
+    if (raw is List) {
+      list = raw;
+    } else if (raw is Map && raw['data'] is List) {
+      list = raw['data'] as List;
+    } else if (raw is Map && raw['items'] is List) {
+      list = raw['items'] as List;
+    } else {
+      throw FormatException('Dữ liệu lịch làm việc không hợp lệ: ${raw.runtimeType}');
     }
 
-    return data
-        .whereType<Map>()
-        .map(
-          (item) => WorkAppointment.fromJson(
-            Map<String, dynamic>.from(item),
-          ),
-        )
-        .where((appointment) => appointment.id.isNotEmpty)
-        .toList();
+    final results = <WorkAppointment>[];
+    for (final item in list.whereType()) {
+      try {
+        final parsed = WorkAppointment.fromJson(Map<String, dynamic>.from(item));
+        if (parsed.id.isNotEmpty) {
+          results.add(parsed);
+        }
+      } catch (_) {
+      }
+    }
+    return results;
   }
 
   Future<void> confirm(String appointmentId, {bool ignoreConflict = false}) async {

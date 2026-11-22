@@ -109,6 +109,128 @@ class _EmployerApplicationDetailScreenState
     }
   }
 
+
+
+  Future<void> _showCreateAppointmentDialog() async {
+    final job = _application?['job'] as Map<String, dynamic>?;
+    final locationCtrl = TextEditingController(
+      text: job?['location']?.toString() ?? '',
+    );
+    final instructionCtrl = TextEditingController();
+    DateTime selectedDate = DateTime.now().add(const Duration(days: 1));
+    TimeOfDay selectedTime = const TimeOfDay(hour: 8, minute: 0);
+
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final fullDateTime = DateTime(
+            selectedDate.year,
+            selectedDate.month,
+            selectedDate.day,
+            selectedTime.hour,
+            selectedTime.minute,
+          );
+
+          return AlertDialog(
+            title: const Text('Gửi lịch nhận việc'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.calendar_today_rounded),
+                    title: Text(
+                      'Ngày: ${selectedDate.day}/${selectedDate.month}/${selectedDate.year}',
+                    ),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: selectedDate,
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime.now().add(const Duration(days: 90)),
+                      );
+                      if (picked != null) {
+                        setDialogState(() => selectedDate = picked);
+                      }
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.access_time_rounded),
+                    title: Text('Giờ: ${selectedTime.format(ctx)}'),
+                    onTap: () async {
+                      final picked = await showTimePicker(
+                        context: ctx,
+                        initialTime: selectedTime,
+                      );
+                      if (picked != null) {
+                        setDialogState(() => selectedTime = picked);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: locationCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Địa điểm làm việc *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: instructionCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Ghi chú / Dặn dò (tùy chọn)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Hủy'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  if (locationCtrl.text.trim().isEmpty) {
+                    _showMessage('Vui lòng nhập địa điểm làm việc');
+                    return;
+                  }
+                  if (fullDateTime.isBefore(DateTime.now())) {
+                    _showMessage('Thời gian nhận việc phải ở tương lai');
+                    return;
+                  }
+                  try {
+                    await _service.createWorkAppointment(
+                      applicationId: widget.applicationId,
+                      appointmentDate: fullDateTime,
+                      location: locationCtrl.text.trim(),
+                      instruction: instructionCtrl.text,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  } on DioException catch (e) {
+                    _showMessage(_dioMessage(e) ?? 'Không thể gửi lịch nhận việc');
+                  }
+                },
+                child: const Text('Gửi lịch'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (created == true) {
+      _showMessage('Đã gửi lịch nhận việc cho ứng viên!');
+      await _load();
+    }
+  }
+
   void _showMessage(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -505,14 +627,19 @@ class _EmployerApplicationDetailScreenState
                         FilledButton.tonal(
                           onPressed: () async {
                             final fullUrl = _service.resolveFileUrl(cvUrl);
-                            final uri = Uri.parse(fullUrl);
-                            if (await canLaunchUrl(uri)) {
+                            final uri = Uri.tryParse(fullUrl);
+                            if (uri == null) {
+                              _showMessage('Đường dẫn CV không hợp lệ');
+                              return;
+                            }
+
+                            try {
                               await launchUrl(
                                 uri,
                                 mode: LaunchMode.externalApplication,
                               );
-                            } else {
-                              _showMessage('Không thể mở file CV');
+                            } catch (e) {
+                              _showMessage('Không thể mở file CV: $e');
                             }
                           },
                           child: const Text('Xem CV'),
@@ -588,15 +715,49 @@ class _EmployerApplicationDetailScreenState
       );
     }
 
+    if (status == 'ACCEPTED') {
+      final appointment =
+      _application?['workAppointment'] as Map<String, dynamic>?;
+      final aptStatus = appointment?['status']?.toString();
+      final hasActiveAppointment =
+          appointment != null &&
+              (aptStatus == 'PENDING' || aptStatus == 'CONFIRMED');
+
+      if (hasActiveAppointment) {
+        return Container(
+          height: 48,
+          alignment: Alignment.center,
+          child: Text(
+            aptStatus == 'CONFIRMED'
+                ? 'Ứng viên đã xác nhận lịch nhận việc.'
+                : 'Đã gửi lịch nhận việc (Chờ ứng viên xác nhận).',
+            style: const TextStyle(
+              color: Color(0xFF16A34A),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        );
+      }
+
+      return SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: FilledButton.icon(
+          onPressed: _showCreateAppointmentDialog,
+          style: FilledButton.styleFrom(backgroundColor: _primary),
+          icon: const Icon(Icons.event_available_rounded),
+          label: const Text('Gửi lịch nhận việc'),
+        ),
+      );
+    }
+
     return Container(
       height: 44,
       alignment: Alignment.center,
-      child: Text(
-        status == 'ACCEPTED'
-            ? 'Đã duyệt chấp nhận ứng viên này.'
-            : 'Đơn ứng tuyển đã kết thúc xét duyệt.',
+      child: const Text(
+        'Đơn ứng tuyển đã kết thúc xét duyệt.',
         style: TextStyle(
-          color: status == 'ACCEPTED' ? const Color(0xFF16A34A) : Colors.grey,
+          color: Colors.grey,
           fontWeight: FontWeight.w600,
         ),
       ),
