@@ -23,6 +23,8 @@ class EmployerJobApplicationsScreen extends StatefulWidget {
 
 class _EmployerJobApplicationsScreenState
     extends State<EmployerJobApplicationsScreen> {
+  static const Color _background = Color(0xFFF6F8FC);
+
   final EmployerApplicationService _service = EmployerApplicationService();
   final CvAssistantService _cvAssistant = CvAssistantService();
 
@@ -75,8 +77,8 @@ class _EmployerJobApplicationsScreenState
   Future<void> _openApplicantCv(Map<String, dynamic> application) async {
     final cv = _asMap(application['cv']);
     final cvId = (application['cvId'] ?? cv?['id'])?.toString();
-    final cvUrl = (cv?['fileUrl'] ?? cv?['url'] ?? application['cvUrl'])
-        ?.toString();
+    final cvUrl =
+    (cv?['fileUrl'] ?? cv?['url'] ?? application['cvUrl'])?.toString();
     final cvName = cv?['fileName']?.toString();
 
     try {
@@ -91,6 +93,7 @@ class _EmployerJobApplicationsScreenState
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
+            behavior: SnackBarBehavior.floating,
             content: Text(e.toString().replaceFirst('Exception: ', '')),
           ),
         );
@@ -171,6 +174,7 @@ class _EmployerJobApplicationsScreenState
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
+          behavior: SnackBarBehavior.floating,
           content: Text(
             'Đã tạo nhóm làm việc thành công. Hãy kiểm tra mục Tin nhắn.',
           ),
@@ -181,12 +185,18 @@ class _EmployerJobApplicationsScreenState
       final msg = (data is Map) ? data['message']?.toString() : null;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg ?? 'Lỗi khi tạo nhóm')),
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(msg ?? 'Lỗi khi tạo nhóm'),
+        ),
       );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Không thể tạo nhóm')),
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Không thể tạo nhóm'),
+        ),
       );
     }
   }
@@ -204,16 +214,58 @@ class _EmployerJobApplicationsScreenState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FB),
+      backgroundColor: _background,
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
-        title: const Text('Ứng viên'),
+        elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: const Color(0xFFE2E8F0)),
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Danh sách ứng viên',
+              style: TextStyle(
+                fontSize: 17.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            Text(
+              widget.jobTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF64748B),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Làm mới',
+            onPressed: _loading ? null : _load,
+            icon: const Icon(
+              Icons.refresh_rounded,
+              size: 22,
+              color: Color(0xFF334155),
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       floatingActionButton: _acceptedApplications.isNotEmpty
           ? FloatingActionButton.extended(
         onPressed: _createGroupChat,
         backgroundColor: const Color(0xFF16A34A),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
         icon: const Icon(Icons.group_add_rounded, color: Colors.white),
         label: Text(
           'Tạo nhóm (${_acceptedApplications.length})',
@@ -241,31 +293,38 @@ class _EmployerJobApplicationsScreenState
     if (_error != null) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 48, 16, 24),
         children: [
-          const SizedBox(height: 120),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  const Icon(
-                    Icons.cloud_off_rounded,
-                    size: 44,
-                    color: Colors.redAccent,
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              children: [
+                const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 44,
+                  color: Colors.redAccent,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 14),
-                  OutlinedButton.icon(
-                    onPressed: _load,
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Thử lại'),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Thử lại'),
+                ),
+              ],
             ),
           ),
         ],
@@ -275,43 +334,107 @@ class _EmployerJobApplicationsScreenState
     if (_applications.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(16, 48, 16, 24),
         children: [
-          const SizedBox(height: 100),
-          Icon(
-            Icons.person_search_outlined,
-            size: 64,
-            color: Colors.grey.shade400,
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Chưa có ứng viên',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
+          Container(
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Các ứng viên của "${widget.jobTitle}" sẽ xuất hiện tại đây.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: Colors.grey.shade600,
-              height: 1.4,
+            child: Column(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Icon(
+                    Icons.person_search_outlined,
+                    size: 30,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Chưa có ứng viên',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Các ứng viên nộp hồ sơ vào "${widget.jobTitle}" sẽ xuất hiện tại đây.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       );
     }
 
+    final newCount = _applications
+        .where((app) => (app['status']?.toString() ?? 'APPLIED') == 'APPLIED')
+        .length;
+    final acceptedCount = _acceptedApplications.length;
+
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 100),
-      itemCount: _applications.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
+      itemCount: _applications.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
-        final application = _applications[index];
+        if (index == 0) {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'Tổng: ${_applications.length} ứng viên',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const Spacer(),
+                if (newCount > 0) ...[
+                  _MiniCounterPill(
+                    label: '$newCount mới',
+                    bg: const Color(0xFFEFF6FF),
+                    fg: const Color(0xFF2563EB),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                if (acceptedCount > 0)
+                  _MiniCounterPill(
+                    label: '$acceptedCount đã nhận',
+                    bg: const Color(0xFFECFDF5),
+                    fg: const Color(0xFF16A34A),
+                  ),
+              ],
+            ),
+          );
+        }
+
+        final application = _applications[index - 1];
         final cv = _asMap(application['cv']);
         final hasCv = (application['cvId'] != null &&
             application['cvId'].toString().trim().isNotEmpty) ||
@@ -349,6 +472,37 @@ class _EmployerJobApplicationsScreenState
   }
 }
 
+class _MiniCounterPill extends StatelessWidget {
+  const _MiniCounterPill({
+    required this.label,
+    required this.bg,
+    required this.fg,
+  });
+
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
 class _CandidateCard extends StatelessWidget {
   const _CandidateCard({
     required this.application,
@@ -380,114 +534,174 @@ class _CandidateCard extends StatelessWidget {
 
     return Material(
       color: Colors.white,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.grey.shade200),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AppAvatar(
-                imageUrl: avatarUrl,
-                name: name,
-                radius: 25,
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      style: const TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (email != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        email,
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 12.5,
+              // TOP ROW: AVATAR + NAME/EMAIL + STATUS CHIP
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AppAvatar(
+                    imageUrl: avatarUrl,
+                    name: name,
+                    radius: 22,
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0F172A),
+                          ),
                         ),
-                      ),
-                    ],
-                    if (score != null || onViewCv != null) ...[
-                      const SizedBox(height: 7),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (score != null)
-                            Row(
+                        if (email != null) ...[
+                          const SizedBox(height: 2.5),
+                          Text(
+                            email,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF64748B),
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _StatusChip(status: status),
+                ],
+              ),
+
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+              ),
+
+              // BOTTOM ROW: AI SCORE + VIEW CV + DETAIL LINK
+              Row(
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (score != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF5F3FF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 const Icon(
                                   Icons.auto_awesome_rounded,
-                                  size: 15,
+                                  size: 13.5,
                                   color: Color(0xFF7C3AED),
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  'AI phù hợp: ${score.toStringAsFixed(0)}%',
+                                  'AI: ${score.toStringAsFixed(0)}%',
                                   style: const TextStyle(
                                     color: Color(0xFF7C3AED),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ],
                             ),
-                          if (onViewCv != null)
-                            InkWell(
-                              onTap: onViewCv,
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF6FF),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.picture_as_pdf_outlined,
-                                      size: 14,
+                          ),
+                        if (onViewCv != null)
+                          InkWell(
+                            onTap: onViewCv,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.picture_as_pdf_outlined,
+                                    size: 13.5,
+                                    color: Color(0xFF2563EB),
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Xem CV',
+                                    style: TextStyle(
                                       color: Color(0xFF2563EB),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
                                     ),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      'Xem CV',
-                                      style: TextStyle(
-                                        color: Color(0xFF2563EB),
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
-                        ],
+                          ),
+                        if (score == null && onViewCv == null)
+                          const Text(
+                            'Xem thông tin ứng tuyển',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Chi tiết',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF2563EB),
+                        ),
+                      ),
+                      SizedBox(width: 3),
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 14,
+                        color: Color(0xFF2563EB),
                       ),
                     ],
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              _StatusChip(status: status),
             ],
           ),
         ),
@@ -559,17 +773,17 @@ class _StatusChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 9,
-        vertical: 6,
+        vertical: 4,
       ),
       decoration: BoxDecoration(
         color: data.$2.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         data.$1,
         style: TextStyle(
           color: data.$2,
-          fontSize: 10.5,
+          fontSize: 11,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -579,13 +793,13 @@ class _StatusChip extends StatelessWidget {
   (String, Color) _statusData(String status) {
     switch (status) {
       case 'REVIEWING':
-        return ('Đang xem', const Color(0xFFF59E0B));
+        return ('Đang xem', const Color(0xFFD97706));
       case 'ACCEPTED':
         return ('Đã nhận', const Color(0xFF16A34A));
       case 'REJECTED':
         return ('Từ chối', const Color(0xFFDC2626));
       case 'WITHDRAWN':
-        return ('Đã rút', Colors.grey);
+        return ('Đã rút', const Color(0xFF64748B));
       default:
         return ('Mới', const Color(0xFF2563EB));
     }

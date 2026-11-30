@@ -7,11 +7,17 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
-import { AdminManagementService } from './admin-management.service';
-// Gắn thêm @UseGuards(JwtAuthGuard, RolesGuard) & @Roles('ADMIN') giống các controller admin hiện có của bạn
+
+import { AdminManagementService } from './admin-management.service.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
 
 @Controller('admin')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN')
 export class AdminManagementController {
   constructor(private readonly service: AdminManagementService) {}
 
@@ -22,14 +28,14 @@ export class AdminManagementController {
   }
 
   @Post('categories')
-  createCategory(@Body() body: { name: string; description?: string }) {
+  createCategory(@Body() body: { name: string; status?: boolean }) {
     return this.service.createCategory(body);
   }
 
   @Patch('categories/:id')
   updateCategory(
     @Param('id') id: string,
-    @Body() body: { name?: string; description?: string; isActive?: boolean },
+    @Body() body: { name?: string; status?: boolean; isActive?: boolean },
   ) {
     return this.service.updateCategory(id, body);
   }
@@ -46,14 +52,14 @@ export class AdminManagementController {
   }
 
   @Post('skills')
-  createSkill(@Body() body: { name: string; description?: string }) {
+  createSkill(@Body() body: { name: string; status?: boolean }) {
     return this.service.createSkill(body);
   }
 
   @Patch('skills/:id')
   updateSkill(
     @Param('id') id: string,
-    @Body() body: { name?: string; description?: string; isActive?: boolean },
+    @Body() body: { name?: string; status?: boolean; isActive?: boolean },
   ) {
     return this.service.updateSkill(id, body);
   }
@@ -86,21 +92,4 @@ export class AdminManagementController {
     return this.service.deleteEmployerReview(id);
   }
 
-  // ===== APPOINTMENTS =====
-  @Get('appointments')
-  getAppointments(
-    @Query('keyword') keyword?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.service.getAppointments({ keyword, status });
-  }
-
-  @Patch('appointments/:id/resolve')
-  resolveAppointment(
-    @Param('id') id: string,
-    @Body()
-    body: { status: string; trustScoreDelta?: number; adminNote?: string },
-  ) {
-    return this.service.resolveAppointment(id, body);
-  }
 }

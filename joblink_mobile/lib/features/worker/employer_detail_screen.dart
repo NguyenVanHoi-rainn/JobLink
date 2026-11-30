@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/constants/api_constants.dart';
 import '../../models/employer_directory.dart';
 import '../../services/auth_service.dart';
 import '../../services/employer_directory_service.dart';
@@ -51,7 +52,9 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
       setState(() => _detail = result);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = _dioError(e, 'Không thể tải hồ sơ nhà tuyển dụng.'));
+      setState(
+            () => _error = _dioError(e, 'Không thể tải hồ sơ nhà tuyển dụng.'),
+      );
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -67,136 +70,17 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
 
     if (!mounted) return;
 
-    int selectedRating = 5;
-    final commentController = TextEditingController();
-    bool submitting = false;
-
     final submitted = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       showDragHandle: true,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                4,
-                20,
-                20 + MediaQuery.viewInsetsOf(context).bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Đánh giá nhà tuyển dụng',
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Chia sẻ trải nghiệm phỏng vấn hoặc làm việc thực tế của bạn để giúp ứng viên khác.',
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12.5),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: List.generate(5, (i) {
-                      final star = i + 1;
-                      return IconButton(
-                        onPressed: submitting
-                            ? null
-                            : () => setSheetState(() => selectedRating = star),
-                        icon: Icon(
-                          star <= selectedRating
-                              ? Icons.star_rounded
-                              : Icons.star_outline_rounded,
-                          size: 38,
-                          color: const Color(0xFFF59E0B),
-                        ),
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: commentController,
-                    maxLines: 3,
-                    maxLength: 500,
-                    decoration: InputDecoration(
-                      hintText:
-                      'Ví dụ: Trả lương đúng hẹn, môi trường thân thiện, hướng dẫn nhiệt tình...',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: FilledButton(
-                      onPressed: submitting
-                          ? null
-                          : () async {
-                        setSheetState(() => submitting = true);
-                        try {
-                          await _service.submitReview(
-                            employerId: widget.employerId,
-                            rating: selectedRating,
-                            comment: commentController.text,
-                          );
-                          if (sheetContext.mounted) {
-                            Navigator.pop(sheetContext, true);
-                          }
-                        } catch (e) {
-                          setSheetState(() => submitting = false);
-                          if (mounted) {
-                            ScaffoldMessenger.of(this.context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                SnackBar(
-                                  backgroundColor: Colors.red.shade700,
-                                  behavior: SnackBarBehavior.floating,
-                                  content: Text(
-                                    _dioError(
-                                        e, 'Không thể gửi đánh giá lúc này.'),
-                                  ),
-                                ),
-                              );
-                          }
-                        }
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: primaryColor,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      child: submitting
-                          ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                          : const Text(
-                        'Gửi đánh giá',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+      builder: (_) => _EmployerReviewBottomSheet(
+        employerId: widget.employerId,
+        service: _service,
+        errorFormatter: _dioError,
+      ),
     );
-
-    commentController.dispose();
 
     if (submitted == true && mounted) {
       ScaffoldMessenger.of(context)
@@ -247,8 +131,11 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cloud_off_rounded,
-                  size: 42, color: Colors.redAccent),
+              const Icon(
+                Icons.cloud_off_rounded,
+                size: 42,
+                color: Colors.redAccent,
+              ),
               const SizedBox(height: 12),
               Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 14),
@@ -284,6 +171,12 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
   }
 
   Widget _buildHeaderCard(EmployerSummary summary) {
+    final resolvedLogoUrl = ApiConstants.resolveUrl(
+      _detail?.summary.logoUrl ??
+          widget.initialSummary?.logoUrl ??
+          summary.logoUrl,
+    );
+
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -298,9 +191,9 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: summary.logoUrl != null
+                child: resolvedLogoUrl != null
                     ? Image.network(
-                  summary.logoUrl!,
+                  resolvedLogoUrl,
                   width: 64,
                   height: 64,
                   fit: BoxFit.cover,
@@ -332,16 +225,22 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
                       const SizedBox(height: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 4),
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF15803D).withValues(alpha: 0.09),
+                          color:
+                          const Color(0xFF15803D).withValues(alpha: 0.09),
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.verified_rounded,
-                                size: 14, color: Color(0xFF15803D)),
+                            const Icon(
+                              Icons.verified_rounded,
+                              size: 14,
+                              color: Color(0xFF15803D),
+                            ),
                             const SizedBox(width: 4),
                             Text(
                               summary.verificationLabel ?? 'Đã xác thực uy tín',
@@ -365,14 +264,16 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.location_on_outlined,
-                    size: 17, color: Colors.grey.shade600),
+                Icon(
+                  Icons.location_on_outlined,
+                  size: 17,
+                  color: Colors.grey.shade600,
+                ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     summary.address!,
-                    style:
-                    TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                    style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
                   ),
                 ),
               ],
@@ -387,10 +288,14 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
               children: [
                 if (summary.industry?.trim().isNotEmpty == true)
                   _InfoPill(
-                      icon: Icons.category_outlined, text: summary.industry!),
+                    icon: Icons.category_outlined,
+                    text: summary.industry!,
+                  ),
                 if (summary.companySize?.trim().isNotEmpty == true)
                   _InfoPill(
-                      icon: Icons.groups_outlined, text: summary.companySize!),
+                    icon: Icons.groups_outlined,
+                    text: summary.companySize!,
+                  ),
               ],
             ),
           ],
@@ -553,8 +458,10 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
                               ],
                             ),
                           ),
-                          const Icon(Icons.chevron_right_rounded,
-                              color: primaryColor),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: primaryColor,
+                          ),
                         ],
                       ),
                     ),
@@ -606,6 +513,11 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
             )
           else
             ...reviews.map((review) {
+              final cleanName = review.workerName.trim();
+              final avatarInitial = cleanName.isNotEmpty
+                  ? cleanName.characters.first.toUpperCase()
+                  : 'U';
+
               return Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(13),
@@ -622,7 +534,7 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
                           radius: 16,
                           backgroundColor: primaryColor.withValues(alpha: 0.12),
                           child: Text(
-                            review.workerName.characters.first.toUpperCase(),
+                            avatarInitial,
                             style: const TextStyle(
                               color: primaryColor,
                               fontWeight: FontWeight.w800,
@@ -695,6 +607,155 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
         borderRadius: BorderRadius.circular(16),
       ),
       child: const Icon(Icons.apartment_rounded, color: primaryColor, size: 32),
+    );
+  }
+}
+
+class _EmployerReviewBottomSheet extends StatefulWidget {
+  const _EmployerReviewBottomSheet({
+    required this.employerId,
+    required this.service,
+    required this.errorFormatter,
+  });
+
+  final String employerId;
+  final EmployerDirectoryService service;
+  final String Function(Object error, String fallback) errorFormatter;
+
+  @override
+  State<_EmployerReviewBottomSheet> createState() =>
+      _EmployerReviewBottomSheetState();
+}
+
+class _EmployerReviewBottomSheetState
+    extends State<_EmployerReviewBottomSheet> {
+  static const Color _primaryColor = Color(0xFF2563EB);
+
+  final TextEditingController _commentController = TextEditingController();
+  int _selectedRating = 5;
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _commentController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() => _submitting = true);
+
+    try {
+      await widget.service.submitReview(
+        employerId: widget.employerId,
+        rating: _selectedRating,
+        comment: _commentController.text.trim(),
+      );
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red.shade700,
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              widget.errorFormatter(e, 'Không thể gửi đánh giá lúc này.'),
+            ),
+          ),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          20 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Đánh giá nhà tuyển dụng',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Chia sẻ trải nghiệm phỏng vấn hoặc làm việc thực tế của bạn để giúp ứng viên khác.',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 12.5),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(5, (i) {
+                final star = i + 1;
+                return IconButton(
+                  onPressed: _submitting
+                      ? null
+                      : () => setState(() => _selectedRating = star),
+                  icon: Icon(
+                    star <= _selectedRating
+                        ? Icons.star_rounded
+                        : Icons.star_outline_rounded,
+                    size: 38,
+                    color: const Color(0xFFF59E0B),
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _commentController,
+              maxLines: 3,
+              maxLength: 500,
+              decoration: InputDecoration(
+                hintText:
+                'Ví dụ: Trả lương đúng hẹn, môi trường thân thiện, hướng dẫn nhiệt tình...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(
+                onPressed: _submitting ? null : _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _primaryColor,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: _submitting
+                    ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+                    : const Text(
+                  'Gửi đánh giá',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

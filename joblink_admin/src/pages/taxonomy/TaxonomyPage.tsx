@@ -14,7 +14,6 @@ export const TaxonomyPage: React.FC = () => {
   // Form thêm / sửa
   const [editingItem, setEditingItem] = useState<TaxonomyItem | null>(null);
   const [nameInput, setNameInput] = useState('');
-  const [descInput, setDescInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -28,7 +27,7 @@ export const TaxonomyPage: React.FC = () => {
       setCategories(catList);
       setSkills(skillList);
     } catch {
-      setError('Không thể tải danh sách ngành nghề và kỹ năng.');
+      setError('Không thể tải dữ liệu danh mục.');
     } finally {
       setLoading(false);
     }
@@ -43,23 +42,17 @@ export const TaxonomyPage: React.FC = () => {
   const filteredList = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     if (!q) return currentList;
-    return currentList.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        (item.description ?? '').toLowerCase().includes(q),
-    );
+    return currentList.filter((item) => item.name.toLowerCase().includes(q));
   }, [currentList, keyword]);
 
   const resetForm = () => {
     setEditingItem(null);
     setNameInput('');
-    setDescInput('');
   };
 
   const handleEditClick = (item: TaxonomyItem) => {
     setEditingItem(item);
     setNameInput(item.name);
-    setDescInput(item.description ?? '');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -69,10 +62,7 @@ export const TaxonomyPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const payload = {
-        name: cleanName,
-        ...(descInput.trim() ? { description: descInput.trim() } : {}),
-      };
+      const payload = { name: cleanName };
 
       if (activeTab === 'CATEGORIES') {
         if (editingItem) {
@@ -136,10 +126,10 @@ export const TaxonomyPage: React.FC = () => {
       >
         <div>
           <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 700 }}>
-            🏷️ Quản lý Ngành nghề & Kỹ năng
+            🏷️ Quản lý Danh mục
           </h2>
           <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '14px' }}>
-            Dữ liệu chuẩn dùng cho đăng tin tuyển dụng, hồ sơ Worker và thuật toán gợi ý AI.
+            Bộ thẻ phân loại chuẩn dùng cho tin tuyển dụng, hồ sơ ứng viên và gợi ý việc làm.
           </p>
         </div>
 
@@ -194,26 +184,14 @@ export const TaxonomyPage: React.FC = () => {
           type="text"
           placeholder={
             activeTab === 'CATEGORIES'
-              ? 'Tên ngành nghề (VD: Phục vụ / F&B)...'
-              : 'Tên kỹ năng (VD: Giao tiếp, Pha chế)...'
+              ? 'Nhập tên ngành nghề (VD: Phục vụ, Bán lẻ, Sự kiện)...'
+              : 'Nhập tên kỹ năng (VD: Giao tiếp, Pha chế, Thu ngân)...'
           }
           value={nameInput}
           onChange={(e) => setNameInput(e.target.value)}
           required
           style={{
-            flex: '1 1 240px',
-            padding: '10px 12px',
-            borderRadius: '8px',
-            border: '1px solid #cbd5e1',
-          }}
-        />
-        <input
-          type="text"
-          placeholder="Mô tả ngắn (tùy chọn)..."
-          value={descInput}
-          onChange={(e) => setDescInput(e.target.value)}
-          style={{
-            flex: '1 1 260px',
+            flex: '1 1 320px',
             padding: '10px 12px',
             borderRadius: '8px',
             border: '1px solid #cbd5e1',
@@ -294,9 +272,6 @@ export const TaxonomyPage: React.FC = () => {
                   Tên {activeTab === 'CATEGORIES' ? 'ngành nghề' : 'kỹ năng'}
                 </th>
                 <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>
-                  Mô tả
-                </th>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>
                   Mức độ sử dụng
                 </th>
                 <th
@@ -313,7 +288,7 @@ export const TaxonomyPage: React.FC = () => {
             <tbody>
               {filteredList.length === 0 ? (
                 <tr>
-                  <td colSpan={4} style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>
+                  <td colSpan={3} style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>
                     Không có dữ liệu phù hợp.
                   </td>
                 </tr>
@@ -321,9 +296,6 @@ export const TaxonomyPage: React.FC = () => {
                 filteredList.map((item) => (
                   <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                     <td style={{ padding: '12px 16px', fontWeight: 600 }}>{item.name}</td>
-                    <td style={{ padding: '12px 16px', color: '#475569' }}>
-                      {item.description || '—'}
-                    </td>
                     <td style={{ padding: '12px 16px', fontSize: '13px', color: '#475569' }}>
                       {item.jobCount ?? 0} tin tuyển • {item.workerCount ?? 0} ứng viên
                     </td>

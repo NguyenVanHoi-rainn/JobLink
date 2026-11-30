@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../core/constants/api_constants.dart';
 import '../core/network/api_client.dart';
 
 class JobInvitationItem {
@@ -9,6 +10,7 @@ class JobInvitationItem {
     required this.status,
     required this.jobTitle,
     required this.companyName,
+    this.employerAvatarUrl,
     required this.location,
     this.salary,
     this.salaryType,
@@ -21,6 +23,7 @@ class JobInvitationItem {
   final String status;
   final String jobTitle;
   final String companyName;
+  final String? employerAvatarUrl;
   final String location;
   final double? salary;
   final String? salaryType;
@@ -54,8 +57,10 @@ class JobInvitationItem {
     final job = json['job'] is Map
         ? Map<String, dynamic>.from(json['job'] as Map)
         : const <String, dynamic>{};
-    final employer = json['employer'] is Map
-        ? Map<String, dynamic>.from(json['employer'] as Map)
+
+    final rawEmployer = json['employer'] ?? job['employer'];
+    final employer = rawEmployer is Map
+        ? Map<String, dynamic>.from(rawEmployer)
         : const <String, dynamic>{};
 
     return JobInvitationItem(
@@ -63,7 +68,12 @@ class JobInvitationItem {
       jobId: (json['jobId'] ?? job['id'])?.toString() ?? '',
       status: json['status']?.toString() ?? 'PENDING',
       jobTitle: job['title']?.toString() ?? 'Công việc',
-      companyName: employer['companyName']?.toString() ?? 'Nhà tuyển dụng',
+      companyName: employer['companyName']?.toString() ??
+          employer['contactName']?.toString() ??
+          'Nhà tuyển dụng',
+      employerAvatarUrl: ApiConstants.resolveUrl(
+        employer['avatarUrl']?.toString(),
+      ),
       location: job['location']?.toString() ?? '',
       salary: double.tryParse(job['salary']?.toString() ?? ''),
       salaryType: job['salaryType']?.toString(),
@@ -87,7 +97,9 @@ class JobInvitationService {
 
     return list
         .whereType()
-        .map((item) => JobInvitationItem.fromJson(Map<String, dynamic>.from(item)))
+        .map(
+          (item) => JobInvitationItem.fromJson(Map<String, dynamic>.from(item)),
+    )
         .where((item) => item.id.isNotEmpty)
         .toList();
   }

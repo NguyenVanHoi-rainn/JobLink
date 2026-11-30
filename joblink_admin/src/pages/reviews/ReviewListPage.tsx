@@ -19,8 +19,12 @@ export const ReviewListPage: React.FC = () => {
         status: statusFilter,
       });
       setReviews(data);
-    } catch {
-      setError('Không thể tải danh sách đánh giá nhà tuyển dụng.');
+    } catch (err: unknown) {
+      const apiMessage = (
+        err as { response?: { data?: { message?: string | string[] } } }
+      )?.response?.data?.message;
+      const detail = Array.isArray(apiMessage) ? apiMessage.join(', ') : apiMessage;
+      setError(detail || 'Không thể tải danh sách đánh giá nhà tuyển dụng.');
     } finally {
       setLoading(false);
     }

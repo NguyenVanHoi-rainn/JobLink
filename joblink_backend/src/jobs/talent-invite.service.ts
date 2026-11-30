@@ -375,7 +375,7 @@ export class TalentInviteService {
           select: {
             id: true,
             companyName: true,
-            logoUrl: true,
+            contactName: true,
             avatarUrl: true,
           },
         },

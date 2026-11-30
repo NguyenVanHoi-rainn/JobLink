@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
-
+import '../../core/constants/api_constants.dart';
 import '../../models/job.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
@@ -2039,7 +2039,6 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
 
     return Stack(
       children: [
-        // Nền chuyển sắc xanh trời + họa tiết thành phố mờ phía trên
         const Positioned(
           top: 0,
           left: 0,
@@ -2113,7 +2112,7 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
                       ),
                       const SizedBox(height: 10),
                       SizedBox(
-                        height: 214,
+                        height: 218,
                         child: PageView.builder(
                           controller: _aiPageController,
                           itemCount:
@@ -2259,7 +2258,7 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
                       ],
                     ),
 
-                    const SizedBox(height: 11),
+                    const SizedBox(height: 12),
 
                     // ===============================
                     // RESULTS
@@ -2287,7 +2286,7 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
                       else
                         ...displayJobs.map((job) {
                           return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.only(bottom: 13),
                             child: _JobCard(
                               job: job,
                               aiPercentage: _aiPercentageFor(job.id),
@@ -2816,7 +2815,6 @@ class _SkylineBackdropPainter extends CustomPainter {
     canvas.drawCircle(Offset(size.width * 0.14, 52), 68, circlePaint);
     canvas.drawCircle(Offset(size.width * 0.88, 38), 54, circlePaint);
 
-    // Đường chân trời tòa nhà mờ bên phải phía sau thanh tìm kiếm
     final buildingPaint = Paint()
       ..color = const Color(0xFF93B8F8).withValues(alpha: 0.22)
       ..style = PaintingStyle.fill;
@@ -2869,7 +2867,6 @@ class _ChopMascotBadge extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Đầu robot Chớp
           Container(
             width: 32,
             height: 24,
@@ -2889,7 +2886,6 @@ class _ChopMascotBadge extends StatelessWidget {
               ],
             ),
           ),
-          // Ăng-ten tia chớp nhỏ phía trên
           const Positioned(
             top: 4,
             child: Icon(
@@ -3534,7 +3530,7 @@ class _LocationFilterCard extends StatelessWidget {
 }
 
 // =======================================================
-// COMPACT JOB CARD (ALL JOBS LIST)
+// SPACIOUS JOB CARD (ALL JOBS LIST)
 // =======================================================
 
 class _JobCard extends StatelessWidget {
@@ -3554,7 +3550,6 @@ class _JobCard extends StatelessWidget {
   final bool saving;
   final VoidCallback onToggleSaved;
 
-  /// Bỏ đuôi ", Việt Nam" thừa để tiết kiệm không gian hiển thị trên thẻ
   String _cleanAddress(String? raw) {
     final text = raw?.trim() ?? '';
     if (text.isEmpty) return 'Chưa cập nhật địa điểm';
@@ -3568,6 +3563,7 @@ class _JobCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final addressText = _cleanAddress(job.location);
     final hasDistance = job.distanceKm != null;
+    final scheduleText = job.compactScheduleText;
 
     return Material(
       color: Colors.white,
@@ -3576,14 +3572,14 @@ class _JobCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFE8EEF6)),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF0F172A).withValues(alpha: 0.03),
-                blurRadius: 10,
+                color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                blurRadius: 12,
                 offset: const Offset(0, 3),
               ),
             ],
@@ -3591,32 +3587,67 @@ class _JobCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Hàng 1: Logo + Tiêu đề + Công ty + AI % + Lưu
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _CompanyLogo(
                     imageUrl: job.employerAvatarUrl,
+                    name: job.employerName,
                     icon: _categoryIcon(job.categoryName),
-                    size: 42,
+                    size: 56,
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          job.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
-                            height: 1.25,
-                          ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                job.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                  height: 1.28,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 28,
+                              height: 28,
+                              child: IconButton(
+                                tooltip: isSaved ? 'Bỏ lưu' : 'Lưu công việc',
+                                onPressed: saving ? null : onToggleSaved,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                icon: saving
+                                    ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                                    : Icon(
+                                  isSaved
+                                      ? Icons.bookmark_rounded
+                                      : Icons.bookmark_border_rounded,
+                                  color: isSaved
+                                      ? const Color(0xFF2563EB)
+                                      : const Color(0xFF64748B),
+                                  size: 22,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 3),
+                        const SizedBox(height: 4),
                         Row(
                           children: [
                             Flexible(
@@ -3626,188 +3657,137 @@ class _JobCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   color: Color(0xFF64748B),
-                                  fontSize: 12,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ),
                             if (job.employerVerified) ...[
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 5),
                               const Icon(
                                 Icons.verified_rounded,
                                 color: Color(0xFF2563EB),
-                                size: 13.5,
-                              ),
-                            ],
-                            if (job.employerVerificationLabel != null) ...[
-                              const SizedBox(width: 6),
-                              _EmployerTrustTag(
-                                text: job.employerVerificationLabel!,
-                                color: const Color(0xFF15803D),
-                                icon: Icons.verified_user_rounded,
+                                size: 15,
                               ),
                             ],
                           ],
                         ),
+                        const SizedBox(height: 9),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.location_on_outlined,
+                              size: 16,
+                              color: hasDistance
+                                  ? const Color(0xFF2563EB)
+                                  : const Color(0xFF64748B),
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                addressText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF334155),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            if (hasDistance) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${job.distanceKm!.toStringAsFixed(1)} km',
+                                  style: const TextStyle(
+                                    color: Color(0xFF2563EB),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.monetization_on_outlined,
+                              size: 16,
+                              color: Color(0xFF16A34A),
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                job.salaryText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF15803D),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (job.postedAgoText.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            job.postedAgoText,
+                            style: const TextStyle(
+                              color: Color(0xFF94A3B8),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  if (aiPercentage != null) ...[
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(
+                height: 1,
+                thickness: 1,
+                color: Color(0xFFF1F5F9),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (aiPercentage != null)
                     _AiMatchPill(percentage: aiPercentage!),
-                    const SizedBox(width: 2),
-                  ],
-                  SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: IconButton(
-                      tooltip: isSaved ? 'Bỏ lưu' : 'Lưu công việc',
-                      onPressed: saving ? null : onToggleSaved,
-                      padding: EdgeInsets.zero,
-                      icon: saving
-                          ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                          : Icon(
-                        isSaved
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_border_rounded,
-                        color: isSaved
-                            ? const Color(0xFF7C3AED)
-                            : const Color(0xFF94A3B8),
-                        size: 19,
-                      ),
-                    ),
+                  _CardBottomTag(
+                    text: job.cvText,
+                    backgroundColor: job.cvRequired
+                        ? const Color(0xFFFEF3C7)
+                        : const Color(0xFFEFF6FF),
+                    textColor: job.cvRequired
+                        ? const Color(0xFFB45309)
+                        : const Color(0xFF1D4ED8),
                   ),
-                ],
-              ),
-
-              const SizedBox(height: 8),
-
-              // Hàng 2: Badge Lương + Ca làm • CV
-              Row(
-                children: [
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8.5,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFECFDF5),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFD1FAE5)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.payments_outlined,
-                            size: 13.5,
-                            color: Color(0xFF16A34A),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              job.salaryText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xFF15803D),
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                  if (scheduleText.isNotEmpty)
+                    _CardBottomTag(
+                      icon: Icons.schedule_rounded,
+                      text: scheduleText,
+                      backgroundColor: const Color(0xFFF8FAFC),
+                      textColor: const Color(0xFF475569),
+                      borderColor: const Color(0xFFE2E8F0),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${job.scheduleText} • ${job.cvText}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 7),
-
-              // Hàng 3: Trọn chiều ngang cho Địa điểm + Ghim cố định Khoảng cách bên phải
-              Row(
-                children: [
-                  Icon(
-                    Icons.location_on_outlined,
-                    size: 14.5,
-                    color: hasDistance
-                        ? const Color(0xFF2563EB)
-                        : const Color(0xFF64748B),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      addressText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF475569),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  if (hasDistance) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6.5,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFFDBEAFE)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.near_me_rounded,
-                            size: 10,
-                            color: Color(0xFF2563EB),
-                          ),
-                          const SizedBox(width: 2.5),
-                          Text(
-                            '${job.distanceKm!.toStringAsFixed(1)} km',
-                            style: const TextStyle(
-                              color: Color(0xFF2563EB),
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ] else if (job.postedAgoText.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      job.postedAgoText,
-                      style: const TextStyle(
-                        color: Color(0xFF94A3B8),
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ],
@@ -3841,6 +3821,55 @@ class _JobCard extends StatelessWidget {
   }
 }
 
+class _CardBottomTag extends StatelessWidget {
+  const _CardBottomTag({
+    required this.text,
+    required this.backgroundColor,
+    required this.textColor,
+    this.borderColor,
+    this.icon,
+  });
+
+  final String text;
+  final Color backgroundColor;
+  final Color textColor;
+  final Color? borderColor;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(8),
+        border: borderColor != null ? Border.all(color: borderColor!) : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: textColor),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: textColor,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // =======================================================
 // AI SPOTLIGHT CARD (TOP 5)
 // =======================================================
@@ -3865,6 +3894,7 @@ class _AiJobCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final job = recommendation.job;
+    final scheduleText = job.compactScheduleText;
 
     return Material(
       color: Colors.white,
@@ -3873,7 +3903,7 @@ class _AiJobCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
@@ -3901,24 +3931,14 @@ class _AiJobCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF7C3AED), Color(0xFF9333EA)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.auto_awesome_rounded,
-                      color: Colors.white,
-                      size: 19,
-                    ),
+                  _CompanyLogo(
+                    imageUrl: job.employerAvatarUrl,
+                    name: job.employerName,
+                    icon: _JobCard._categoryIcon(job.categoryName),
+                    size: 46,
+                    showAiBadge: true,
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 11),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3928,12 +3948,12 @@ class _AiJobCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 15,
                             fontWeight: FontWeight.w800,
                             color: Color(0xFF0F172A),
                           ),
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Row(
                           children: [
                             Flexible(
@@ -3943,7 +3963,7 @@ class _AiJobCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   color: Color(0xFF64748B),
-                                  fontSize: 12,
+                                  fontSize: 12.5,
                                 ),
                               ),
                             ),
@@ -3952,7 +3972,7 @@ class _AiJobCard extends StatelessWidget {
                               const Icon(
                                 Icons.verified_rounded,
                                 color: Color(0xFF2563EB),
-                                size: 13.5,
+                                size: 14,
                               ),
                             ],
                           ],
@@ -3999,7 +4019,7 @@ class _AiJobCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 9),
+              const SizedBox(height: 10),
               _JobInfoRow(
                 icon: Icons.payments_outlined,
                 text: job.salaryText,
@@ -4010,11 +4030,13 @@ class _AiJobCard extends StatelessWidget {
                 location: job.location,
                 distanceKm: distanceKm ?? job.distanceKm,
               ),
-              const SizedBox(height: 4),
-              _JobInfoRow(
-                icon: Icons.schedule_rounded,
-                text: job.scheduleText,
-              ),
+              if (scheduleText.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                _JobInfoRow(
+                  icon: Icons.schedule_rounded,
+                  text: scheduleText,
+                ),
+              ],
               const Spacer(),
               if (recommendation.reasons.isNotEmpty)
                 Wrap(
@@ -4048,22 +4070,22 @@ class _AiMatchPill extends StatelessWidget {
     final fgColor = emphasize || isHigh ? Colors.white : const Color(0xFF7C3AED);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.auto_awesome_rounded, size: 11, color: fgColor),
+          Icon(Icons.auto_awesome_rounded, size: 11.5, color: fgColor),
           const SizedBox(width: 3),
           Text(
             '$percentage%',
             style: TextStyle(
               color: fgColor,
               fontWeight: FontWeight.w800,
-              fontSize: 11,
+              fontSize: 11.5,
             ),
           ),
         ],
@@ -4113,7 +4135,7 @@ class _JobLocationRow extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: Colors.grey.shade600,
-              fontSize: 12,
+              fontSize: 12.5,
             ),
           ),
         ),
@@ -4153,74 +4175,77 @@ class _JobLocationRow extends StatelessWidget {
 }
 
 // =======================================================
-// COMPANY LOGO & TRUST TAG
+// COMPANY LOGO
 // =======================================================
-
-class _EmployerTrustTag extends StatelessWidget {
-  const _EmployerTrustTag({
-    required this.text,
-    required this.color,
-    required this.icon,
-  });
-
-  final String text;
-  final Color color;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 11, color: color),
-          const SizedBox(width: 3),
-          Text(
-            text,
-            style: TextStyle(
-              color: color,
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 class _CompanyLogo extends StatelessWidget {
   const _CompanyLogo({
     required this.icon,
     this.imageUrl,
-    this.size = 44,
+    this.name,
+    this.size = 56,
+    this.showAiBadge = false,
   });
 
   final IconData icon;
   final String? imageUrl;
+  final String? name;
   final double size;
+  final bool showAiBadge;
 
   @override
   Widget build(BuildContext context) {
-    if (imageUrl != null && imageUrl!.trim().isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
+    final resolvedUrl = ApiConstants.resolveUrl(imageUrl?.trim());
+    final Widget avatar = resolvedUrl != null && resolvedUrl.isNotEmpty
+        ? Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        color: Colors.white,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12.8),
         child: Image.network(
-          imageUrl!,
+          resolvedUrl,
           width: size,
           height: size,
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) => _fallback(),
         ),
-      );
-    }
+      ),
+    )
+        : _fallback();
 
-    return _fallback();
+    if (!showAiBadge) return avatar;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        avatar,
+        Positioned(
+          right: -3,
+          bottom: -3,
+          child: Container(
+            width: 18,
+            height: 18,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF7C3AED), Color(0xFF9333EA)],
+              ),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 1.5),
+            ),
+            child: const Icon(
+              Icons.auto_awesome_rounded,
+              color: Colors.white,
+              size: 10,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _fallback() {
@@ -4228,10 +4253,15 @@ class _CompanyLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
-        borderRadius: BorderRadius.circular(12),
+        color: const Color(0xFF2563EB).withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
       ),
-      child: Icon(icon, color: const Color(0xFF2563EB), size: size * 0.5),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.business_center_rounded,
+        color: const Color(0xFF2563EB),
+        size: size * 0.5,
+      ),
     );
   }
 }
@@ -4270,7 +4300,7 @@ class _JobInfoRow extends StatelessWidget {
               color: highlighted
                   ? const Color(0xFF15803D)
                   : Colors.grey.shade600,
-              fontSize: 12,
+              fontSize: 12.5,
               fontWeight: highlighted ? FontWeight.w700 : FontWeight.w400,
             ),
           ),

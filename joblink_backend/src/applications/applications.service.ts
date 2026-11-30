@@ -218,7 +218,7 @@ export class ApplicationsService {
                 select: {
                   id: true,
                   companyName: true,
-                  logoUrl: true,
+                  avatarUrl: true,
                   address: true,
                 },
               },
@@ -322,7 +322,7 @@ export class ApplicationsService {
               select: {
                 id: true,
                 companyName: true,
-                logoUrl: true,
+                avatarUrl: true,
                 address: true,
               },
             },
@@ -353,7 +353,7 @@ export class ApplicationsService {
                 id: true,
                 companyName: true,
                 description: true,
-                logoUrl: true,
+                avatarUrl: true,
                 address: true,
                 verificationStatus: true,
               },

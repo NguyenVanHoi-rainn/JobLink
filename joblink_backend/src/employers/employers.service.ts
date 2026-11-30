@@ -157,9 +157,8 @@ export class EmployersService {
             salary: true,
             salaryType: true,
             location: true,
-            urgent: true,
           },
-          orderBy: [{ urgent: 'desc' }, { createdAt: 'desc' }],
+          orderBy: { createdAt: 'desc' },
           take: 3,
         },
         _count: {
@@ -198,7 +197,7 @@ export class EmployersService {
         companyName: emp.companyName,
         description: emp.description,
         address: emp.address,
-        logoUrl: emp.logoUrl,
+        logoUrl: emp.avatarUrl,
         avatarUrl: emp.avatarUrl,
         industry: emp.industry,
         companySize: emp.companySize,
@@ -281,7 +280,7 @@ export class EmployersService {
               },
             },
           },
-          orderBy: [{ urgent: 'desc' }, { createdAt: 'desc' }],
+          orderBy: { createdAt: 'desc' },
         },
         reviews: {
           include: {
@@ -314,7 +313,7 @@ export class EmployersService {
       contactName: employer.contactName,
       description: employer.description,
       address: employer.address,
-      logoUrl: employer.logoUrl,
+      logoUrl: employer.avatarUrl,
       avatarUrl: employer.avatarUrl,
       industry: employer.industry,
       companySize: employer.companySize,
@@ -1029,7 +1028,7 @@ export class EmployersService {
           address: this.normalizeNullableText(dto.address),
         }),
         ...(dto.logoUrl !== undefined && {
-          logoUrl: this.normalizeNullableText(dto.logoUrl),
+          avatarUrl: this.normalizeNullableText(dto.logoUrl),
         }),
         ...(dto.taxCode !== undefined && {
           taxCode: newTaxCode,

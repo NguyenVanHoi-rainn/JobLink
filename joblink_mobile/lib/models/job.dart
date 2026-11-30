@@ -1,3 +1,5 @@
+import '../core/constants/api_constants.dart';
+
 class Job {
   final String id;
   final String title;
@@ -35,13 +37,13 @@ class Job {
 
   final List<String> skills;
 
-  final String? workType; // PART_TIME, FULL_TIME, TEMPORARY, INTERNSHIP
-  final bool? flexibleSchedule; // Cho phép tự chọn ca làm việc linh hoạt
-  final String? payoutFrequency; // AFTER_SHIFT, WEEKLY, MONTHLY
-  final String? contactPerson; // Người liên hệ trực tiếp
-  final String? contactPhone; // Số điện thoại liên hệ
-  final String? experienceLevel; // Yêu cầu kinh nghiệm
-  final String? benefits; // Danh sách phúc lợi (JSON string)
+  final String? workType;
+  final bool? flexibleSchedule;
+  final String? payoutFrequency;
+  final String? contactPerson;
+  final String? contactPhone;
+  final String? experienceLevel;
+  final String? benefits;
 
   const Job({
     required this.id,
@@ -94,11 +96,25 @@ class Job {
     String? employerVerificationLabel;
 
     if (employer is Map) {
-      employerName = employer['companyName']?.toString();
-      employerAvatarUrl = employer['avatarUrl']?.toString();
+      final rawCompany = employer['companyName']?.toString().trim();
+      final rawContact = employer['contactName']?.toString().trim();
+      employerName = (rawCompany != null && rawCompany.isNotEmpty)
+          ? rawCompany
+          : (rawContact != null && rawContact.isNotEmpty ? rawContact : null);
+
+      final employerUser = employer['user'];
+      employerAvatarUrl = ApiConstants.resolveUrl(
+        employer['avatarUrl']?.toString() ??
+            employer['avatar']?.toString() ??
+            (employerUser is Map ? employerUser['avatarUrl']?.toString() : null),
+      );
       employerType = employer['employerType']?.toString();
       employerVerificationLabel = employer['verificationLabel']?.toString();
     }
+
+    employerAvatarUrl ??= ApiConstants.resolveUrl(
+      json['employerAvatarUrl']?.toString(),
+    );
 
     // =====================================================
     // CATEGORY
@@ -139,6 +155,22 @@ class Job {
 
         if (name != null && name.isNotEmpty) {
           skills.add(name);
+        }
+      }
+    }
+
+    if (skills.isEmpty && json['skills'] is List) {
+      for (final item in json['skills']) {
+        if (item is Map) {
+          final name = item['name']?.toString();
+          if (name != null && name.isNotEmpty) {
+            skills.add(name);
+          }
+        } else {
+          final name = item?.toString().trim() ?? '';
+          if (name.isNotEmpty) {
+            skills.add(name);
+          }
         }
       }
     }
@@ -315,11 +347,15 @@ class Job {
   // =====================================================
 
   String get workDaysText {
-    if (workDays.isEmpty) {
+    final formatted = _formatWorkDays(workDays, omitIfEmptyOrComplex: false);
+    if (formatted.isEmpty) {
       return 'Chưa cập nhật ngày làm';
     }
+    return formatted;
+  }
 
-    return workDays.map(_dayText).join(', ');
+  String get compactWorkDaysText {
+    return _formatWorkDays(workDays, omitIfEmptyOrComplex: true);
   }
 
   // =====================================================
@@ -335,20 +371,28 @@ class Job {
   }
 
   String get scheduleText {
+    final compact = compactScheduleText;
+    if (compact.isEmpty) {
+      return 'Chưa cập nhật lịch làm';
+    }
+    return compact;
+  }
+
+  String get compactScheduleText {
     final parts = <String>[];
 
-    if (workDays.isNotEmpty) {
-      parts.add(workDaysText);
+    final days = compactWorkDaysText;
+    if (days.isNotEmpty) {
+      parts.add(days);
     }
 
     if (startTime != null && endTime != null) {
       parts.add('$startTime - $endTime');
     } else if (shiftType != null) {
-      parts.add(shiftTypeText);
-    }
-
-    if (parts.isEmpty) {
-      return 'Chưa cập nhật lịch làm';
+      final shift = shiftTypeText;
+      if (shift != 'Chưa xác định') {
+        parts.add(shift);
+      }
     }
 
     return parts.join(' • ');
@@ -469,7 +513,7 @@ class Job {
   }
 
   String get cvText {
-    return cvRequired ? 'Yêu cầu CV' : 'Không bắt buộc CV';
+    return cvRequired ? 'Yêu cầu CV' : 'Không cần CV';
   }
 
   String get applicationCountText {
@@ -491,6 +535,10 @@ class Job {
   // =====================================================
   // HELPERS
   // =====================================================
+
+  static String? resolveImageUrl(String? rawUrl) {
+    return ApiConstants.resolveUrl(rawUrl);
+  }
 
   static double? _toDouble(dynamic value) {
     if (value == null) {
@@ -576,32 +624,116 @@ class Job {
     return null;
   }
 
-  static String _dayText(String value) {
-    switch (value) {
+  static int? _dayOrder(String value) {
+    switch (value.trim().toUpperCase()) {
       case 'MONDAY':
-        return 'T2';
-
+      case 'MON':
+      case 'T2':
+      case '2':
+        return 1;
       case 'TUESDAY':
-        return 'T3';
-
+      case 'TUE':
+      case 'T3':
+      case '3':
+        return 2;
       case 'WEDNESDAY':
-        return 'T4';
-
+      case 'WED':
+      case 'T4':
+      case '4':
+        return 3;
       case 'THURSDAY':
-        return 'T5';
-
+      case 'THU':
+      case 'T5':
+      case '5':
+        return 4;
       case 'FRIDAY':
-        return 'T6';
-
+      case 'FRI':
+      case 'T6':
+      case '6':
+        return 5;
       case 'SATURDAY':
-        return 'T7';
-
+      case 'SAT':
+      case 'T7':
+      case '7':
+        return 6;
       case 'SUNDAY':
-        return 'CN';
-
+      case 'SUN':
+      case 'CN':
+      case '8':
+        return 7;
       default:
-        return value;
+        return null;
     }
+  }
+
+  static String _dayTextFromOrder(int order) {
+    switch (order) {
+      case 1:
+        return 'T2';
+      case 2:
+        return 'T3';
+      case 3:
+        return 'T4';
+      case 4:
+        return 'T5';
+      case 5:
+        return 'T6';
+      case 6:
+        return 'T7';
+      case 7:
+        return 'CN';
+      default:
+        return '';
+    }
+  }
+
+  static String _formatWorkDays(
+      List<String> rawDays, {
+        required bool omitIfEmptyOrComplex,
+      }) {
+    if (rawDays.isEmpty) {
+      return '';
+    }
+
+    final orderSet = <int>{};
+    for (final raw in rawDays) {
+      final order = _dayOrder(raw);
+      if (order != null) {
+        orderSet.add(order);
+      }
+    }
+
+    if (orderSet.isEmpty) {
+      return '';
+    }
+
+    final orders = orderSet.toList()..sort();
+
+    // T7 & CN -> Cuối tuần
+    if (orders.length == 2 && orders[0] == 6 && orders[1] == 7) {
+      return 'Cuối tuần';
+    }
+
+    // Các ngày liên tiếp (VD: T2-T7, T2-T6, T2-CN, T3-T5)
+    final isContiguous = orders.last - orders.first + 1 == orders.length;
+    if (isContiguous) {
+      if (orders.length == 1) {
+        return _dayTextFromOrder(orders.first);
+      }
+      return '${_dayTextFromOrder(orders.first)} - ${_dayTextFromOrder(orders.last)}';
+    }
+
+    // Rời rạc ngắn (2-3 ngày như T2, T4, T6)
+    if (orders.length <= 3) {
+      return orders.map(_dayTextFromOrder).join(', ');
+    }
+
+    // Rời rạc quá dài -> bỏ luôn ở chế độ rút gọn
+    if (omitIfEmptyOrComplex) {
+      return '';
+    }
+
+    return orders.map(_dayTextFromOrder).join(', ');
   }
 
   static String _formatMoney(double value) {

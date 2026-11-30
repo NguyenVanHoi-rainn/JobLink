@@ -21,7 +21,6 @@ const CACHE_TTL_MS = 10 * 60 * 1000; // 10 phút
 const PUBLIC_EMPLOYER_SELECT = {
   id: true,
   companyName: true,
-  logoUrl: true,
   avatarUrl: true,
   address: true,
   verificationStatus: true,
@@ -283,9 +282,6 @@ export class JobRecommendationsService {
         const job = item.job;
         const jobLat = job.latitude === null ? null : Number(job.latitude);
         const jobLon = job.longitude === null ? null : Number(job.longitude);
-        const isUrgent =
-          job.urgent &&
-          (job.urgentUntil === null || job.urgentUntil > currentNow);
 
         return {
           ...item,
@@ -303,7 +299,7 @@ export class JobRecommendationsService {
               jobLon,
             ),
             responseRate: Number(job.employer.responseRate),
-            isUrgent,
+            isUrgent: false,
           },
         };
       });
@@ -353,9 +349,7 @@ export class JobRecommendationsService {
             jobLat,
             jobLon,
           ),
-          isUrgent:
-            job.urgent &&
-            (job.urgentUntil === null || job.urgentUntil > currentNow),
+          isUrgent: false,
         },
       };
     });

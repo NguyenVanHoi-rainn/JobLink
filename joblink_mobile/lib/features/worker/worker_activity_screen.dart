@@ -17,6 +17,9 @@ class WorkerActivityScreen extends StatefulWidget {
 }
 
 class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
+  static const Color _primaryColor = Color(0xFF2563EB);
+  static const Color _backgroundColor = Color(0xFFF5F7FB);
+
   final ApplicationService _applicationService = ApplicationService();
   final JobInvitationService _invitationService = JobInvitationService();
   final ChatService _chatService = ChatService();
@@ -48,6 +51,30 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
     ]);
   }
 
+  String _extractErrorMessage(Object error, String fallback) {
+    if (error is DioException) {
+      final statusCode = error.response?.statusCode;
+      final data = error.response?.data;
+      if (data is Map && data['message'] != null) {
+        final msg = data['message'];
+        final text = msg is List ? msg.join(', ') : msg.toString();
+        if (text.trim().isNotEmpty) return text;
+      }
+      if (statusCode == 401) {
+        return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+      }
+      if (error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.connectionError) {
+        return 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra mạng.';
+      }
+      if (statusCode != null) {
+        return '$fallback (Mã lỗi $statusCode)';
+      }
+    }
+    return fallback;
+  }
+
   Future<void> _loadApplications() async {
     setState(() {
       _loading = true;
@@ -56,17 +83,16 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
 
     try {
       final applications = await _applicationService.getMyApplications();
-
       if (!mounted) return;
 
       setState(() {
         _applications = applications;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
 
       setState(() {
-        _error = 'Không thể tải danh sách ứng tuyển';
+        _error = _extractErrorMessage(e, 'Không thể tải danh sách ứng tuyển');
       });
     } finally {
       if (mounted) {
@@ -90,11 +116,12 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
       setState(() {
         _invitations = invitations;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
 
       setState(() {
-        _invitationError = 'Không thể tải danh sách lời mời';
+        _invitationError =
+            _extractErrorMessage(e, 'Không thể tải danh sách lời mời');
       });
     } finally {
       if (mounted) {
@@ -115,7 +142,13 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
       final confirm = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Từ chối lời mời?'),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text(
+            'Từ chối lời mời?',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
           content: Text(
             'Bạn chắc chắn muốn từ chối lời mời làm "${invitation.jobTitle}" từ ${invitation.companyName}?',
           ),
@@ -125,6 +158,9 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
               child: const Text('Hủy'),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+              ),
               onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('Từ chối'),
             ),
@@ -157,12 +193,8 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
       } else {
         _showMessage('Đã từ chối lời mời.');
       }
-    } on DioException catch (error) {
-      final data = error.response?.data;
-      final message = data is Map ? data['message']?.toString() : null;
-      _showMessage(message ?? 'Không thể phản hồi lời mời');
-    } catch (_) {
-      _showMessage('Không thể phản hồi lời mời');
+    } catch (error) {
+      _showMessage(_extractErrorMessage(error, 'Không thể phản hồi lời mời'));
     } finally {
       if (mounted) {
         setState(() {
@@ -186,12 +218,10 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
           builder: (_) => ChatScreen(conversation: conversation),
         ),
       );
-    } on DioException catch (error) {
-      final data = error.response?.data;
-      final message = data is Map ? data['message']?.toString() : null;
-      _showMessage(message ?? 'Không thể mở cuộc trò chuyện');
-    } catch (_) {
-      _showMessage('Không thể mở cuộc trò chuyện');
+    } catch (error) {
+      _showMessage(
+        _extractErrorMessage(error, 'Không thể mở cuộc trò chuyện'),
+      );
     } finally {
       if (mounted) setState(() => _openingChatApplicationId = null);
     }
@@ -201,74 +231,171 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          content: Text(message),
+        ),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
-    final inviteLabel = _pendingInvitationCount > 0
-        ? 'Lời mời ($_pendingInvitationCount)'
-        : 'Lời mời';
+    return ColoredBox(
+      color: _backgroundColor,
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildCompactTabHeader(),
+            Expanded(
+              child: IndexedStack(
+                index: _selectedTabIndex,
+                children: [
+                  _buildApplicationsTab(),
+                  _buildInvitationsTab(),
+                  const WorkerSavedJobsScreen(embedded: true),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-    return SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
-            child: Text(
-              'Hoạt động',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+  Widget _buildCompactTabHeader() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          bottom: BorderSide(color: Color(0xFFE8EDF4)),
+        ),
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            _buildTabPill(
+              index: 0,
+              label: 'Ứng tuyển',
+              badgeCount: _applications.length,
+              highlightBadge: false,
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-            child: Text(
-              'Theo dõi đơn ứng tuyển, lời mời nhận việc và việc đã lưu.',
-              style: TextStyle(color: Colors.grey.shade600),
+            _buildTabPill(
+              index: 1,
+              label: 'Lời mời',
+              badgeCount: _pendingInvitationCount,
+              highlightBadge: true,
             ),
+            _buildTabPill(
+              index: 2,
+              label: 'Đã lưu',
+              badgeCount: 0,
+              highlightBadge: false,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabPill({
+    required int index,
+    required String label,
+    required int badgeCount,
+    required bool highlightBadge,
+  }) {
+    final isSelected = _selectedTabIndex == index;
+
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (_selectedTabIndex != index) {
+            setState(() => _selectedTabIndex = index);
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: isSelected
+                ? const [
+              BoxShadow(
+                color: Color(0x120F172A),
+                blurRadius: 6,
+                offset: Offset(0, 2),
+              ),
+            ]
+                : null,
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-            child: SegmentedButton<int>(
-              segments: [
-                const ButtonSegment(
-                  value: 0,
-                  label: Text('Ứng tuyển'),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                    color:
+                    isSelected ? _primaryColor : const Color(0xFF64748B),
+                  ),
                 ),
-                ButtonSegment(
-                  value: 1,
-                  label: Text(inviteLabel),
-                ),
-                const ButtonSegment(
-                  value: 2,
-                  label: Text('Đã lưu'),
+              ),
+              if (badgeCount > 0) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: highlightBadge
+                        ? (isSelected
+                        ? _primaryColor
+                        : const Color(0xFFEF4444))
+                        : (isSelected
+                        ? _primaryColor.withValues(alpha: 0.12)
+                        : const Color(0xFFE2E8F0)),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    badgeCount > 99 ? '99+' : '$badgeCount',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: highlightBadge
+                          ? Colors.white
+                          : (isSelected
+                          ? _primaryColor
+                          : const Color(0xFF475569)),
+                    ),
+                  ),
                 ),
               ],
-              selected: {_selectedTabIndex},
-              showSelectedIcon: false,
-              onSelectionChanged: (selection) {
-                setState(() => _selectedTabIndex = selection.first);
-              },
-            ),
+            ],
           ),
-          Expanded(
-            child: IndexedStack(
-              index: _selectedTabIndex,
-              children: [
-                _buildApplicationsTab(),
-                _buildInvitationsTab(),
-                const WorkerSavedJobsScreen(embedded: true),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildApplicationsTab() {
     return RefreshIndicator(
+      color: _primaryColor,
       onRefresh: _loadApplications,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -287,13 +414,15 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
               const SliverFillRemaining(
                 hasScrollBody: false,
                 child: _EmptyView(
-                  title: 'Chưa có hoạt động',
-                  subtitle: 'Các công việc bạn ứng tuyển sẽ xuất hiện tại đây.',
+                  icon: Icons.assignment_outlined,
+                  title: 'Chưa có đơn ứng tuyển nào',
+                  subtitle:
+                  'Các công việc bạn ứng tuyển sẽ được cập nhật trạng thái tại đây.',
                 ),
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 2, 20, 28),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
                 sliver: SliverList.separated(
                   itemCount: _applications.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 12),
@@ -330,6 +459,7 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
 
   Widget _buildInvitationsTab() {
     return RefreshIndicator(
+      color: _primaryColor,
       onRefresh: _loadInvitations,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -351,6 +481,7 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
               const SliverFillRemaining(
                 hasScrollBody: false,
                 child: _EmptyView(
+                  icon: Icons.mark_email_unread_outlined,
                   title: 'Chưa có lời mời nhận việc',
                   subtitle:
                   'Khi nhà tuyển dụng gửi lời mời trực tiếp cho bạn, thông tin sẽ hiển thị tại đây.',
@@ -358,7 +489,7 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 2, 20, 28),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
                 sliver: SliverList.separated(
                   itemCount: _invitations.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 12),
@@ -398,20 +529,28 @@ class _InvitationCard extends StatelessWidget {
     final (statusText, statusColor) = switch (invitation.status) {
       'ACCEPTED' => ('Đã đồng ý', const Color(0xFF16A34A)),
       'DECLINED' => ('Đã từ chối', const Color(0xFFDC2626)),
-      'EXPIRED' => ('Hết hạn', Colors.grey),
+      'EXPIRED' => ('Hết hạn', const Color(0xFF64748B)),
       _ => ('Mới nhận', const Color(0xFF2563EB)),
     };
 
     return Container(
-      padding: const EdgeInsets.all(17),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: invitation.isPending
-              ? const Color(0xFFBFDBFE)
-              : Colors.grey.shade200,
+              ? const Color(0xFF93C5FD)
+              : const Color(0xFFE8EDF4),
+          width: invitation.isPending ? 1.3 : 1,
         ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A0F172A),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,17 +558,11 @@ class _InvitationCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF2563EB).withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(
-                  Icons.mark_email_unread_outlined,
-                  color: Color(0xFF2563EB),
-                ),
+              _EmployerAvatar(
+                imageUrl: invitation.employerAvatarUrl,
+                name: invitation.companyName,
+                fallbackIcon: Icons.mark_email_unread_outlined,
+                size: 46,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -438,14 +571,19 @@ class _InvitationCard extends StatelessWidget {
                   children: [
                     Text(
                       invitation.jobTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 15.5,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
+                        height: 1.25,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       invitation.companyName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
                         color: Colors.grey.shade600,
@@ -454,11 +592,12 @@ class _InvitationCard extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 decoration: BoxDecoration(
                   color: statusColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(9),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
                   statusText,
@@ -471,27 +610,34 @@ class _InvitationCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          const SizedBox(height: 12),
+          _InfoRow(
+            icon: Icons.payments_outlined,
+            text: invitation.salaryText,
+            textColor: const Color(0xFF15803D),
+            fontWeight: FontWeight.w700,
+          ),
           if (invitation.location.isNotEmpty) ...[
+            const SizedBox(height: 6),
             _InfoRow(
               icon: Icons.location_on_outlined,
               text: invitation.location,
             ),
-            const SizedBox(height: 6),
           ],
-          _InfoRow(
-            icon: Icons.payments_outlined,
-            text: invitation.salaryText,
-          ),
           if (invitation.message != null &&
               invitation.message!.trim().isNotEmpty) ...[
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(11),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: const Color(0xFFF8FAFC),
                 borderRadius: BorderRadius.circular(12),
+                border: const Border(
+                  left: BorderSide(color: Color(0xFF2563EB), width: 3),
+                ),
               ),
               child: Text(
                 '"${invitation.message!.trim()}"',
@@ -499,6 +645,7 @@ class _InvitationCard extends StatelessWidget {
                   fontSize: 12.5,
                   fontStyle: FontStyle.italic,
                   color: Colors.grey.shade700,
+                  height: 1.4,
                 ),
               ),
             ),
@@ -506,30 +653,57 @@ class _InvitationCard extends StatelessWidget {
           if (invitation.isPending) ...[
             const SizedBox(height: 14),
             if (responding)
-              const Center(child: CircularProgressIndicator())
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  ),
+                ),
+              )
             else
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
-                      onPressed: onDecline,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFDC2626),
-                        side: const BorderSide(color: Color(0xFFFECACA)),
+                    child: SizedBox(
+                      height: 42,
+                      child: OutlinedButton(
+                        onPressed: onDecline,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          side: const BorderSide(color: Color(0xFFFECACA)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text(
+                          'Từ chối',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ),
-                      child: const Text('Từ chối'),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     flex: 2,
-                    child: FilledButton.icon(
-                      onPressed: onAccept,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF16A34A),
+                    child: SizedBox(
+                      height: 42,
+                      child: FilledButton.icon(
+                        onPressed: onAccept,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: const Text(
+                          'Đồng ý & Nhắn tin',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
-                      icon: const Icon(Icons.check_rounded, size: 18),
-                      label: const Text('Đồng ý & Nhắn tin'),
                     ),
                   ),
                 ],
@@ -555,15 +729,21 @@ class _ApplicationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final job = application.job;
-
     final statusColor = _statusColor(application.status);
 
     return Container(
-      padding: const EdgeInsets.all(17),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.shade200),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE8EDF4)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A0F172A),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -571,34 +751,31 @@ class _ApplicationCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 49,
-                height: 49,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF2563EB).withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(Icons.work_rounded, color: Color(0xFF2563EB)),
+              _EmployerAvatar(
+                imageUrl: job?.employerAvatarUrl,
+                name: job?.employerName,
+                size: 46,
               ),
-
-              const SizedBox(width: 13),
-
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       job?.title ?? 'Công việc',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 15.5,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
+                        height: 1.25,
                       ),
                     ),
-
-                    const SizedBox(height: 5),
-
+                    const SizedBox(height: 4),
                     Text(
                       job?.employerName ?? 'Nhà tuyển dụng',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
                         color: Colors.grey.shade600,
@@ -607,14 +784,12 @@ class _ApplicationCard extends StatelessWidget {
                   ],
                 ),
               ),
-
               const SizedBox(width: 8),
-
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.09),
-                  borderRadius: BorderRadius.circular(9),
+                  color: statusColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
                   application.statusText,
@@ -627,9 +802,18 @@ class _ApplicationCard extends StatelessWidget {
               ),
             ],
           ),
-
-          const SizedBox(height: 16),
-
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          const SizedBox(height: 12),
+          if (job != null) ...[
+            _InfoRow(
+              icon: Icons.payments_outlined,
+              text: job.salaryText,
+              textColor: const Color(0xFF15803D),
+              fontWeight: FontWeight.w700,
+            ),
+            const SizedBox(height: 6),
+          ],
           if (job?.location != null) ...[
             _InfoRow(
               icon: Icons.location_on_outlined,
@@ -638,50 +822,47 @@ class _ApplicationCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
           ],
-
-          if (job != null)
-            _InfoRow(icon: Icons.payments_outlined, text: job.salaryText),
-
-          if (application.createdAtText.isNotEmpty) ...[
-            const SizedBox(height: 6),
+          if (application.createdAtText.isNotEmpty)
             _InfoRow(
               icon: Icons.schedule_rounded,
               text: 'Ứng tuyển ${application.createdAtText}',
             ),
-          ],
-
           if (application.matchPercentage != null) ...[
-            const SizedBox(height: 14),
-
-            Row(
-              children: [
-                const Icon(
-                  Icons.auto_awesome_rounded,
-                  size: 17,
-                  color: Color(0xFF7C3AED),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'AI đánh giá độ phù hợp: '
-                      '${application.matchPercentage}%',
-                  style: const TextStyle(
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5F3FF),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 15,
                     color: Color(0xFF7C3AED),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Text(
+                    'AI đánh giá phù hợp ${application.matchPercentage}%',
+                    style: const TextStyle(
+                      color: Color(0xFF6D28D9),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
-
           if (application.status == 'ACCEPTED') ...[
-            const SizedBox(height: 15),
-
+            const SizedBox(height: 12),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF16A34A).withValues(alpha: 0.07),
+                color: const Color(0xFF16A34A).withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Row(
@@ -689,7 +870,7 @@ class _ApplicationCard extends StatelessWidget {
                   Icon(
                     Icons.check_circle_rounded,
                     color: Color(0xFF16A34A),
-                    size: 19,
+                    size: 18,
                   ),
                   SizedBox(width: 8),
                   Expanded(
@@ -706,21 +887,42 @@ class _ApplicationCard extends StatelessWidget {
               ),
             ),
           ],
-
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: openingChat ? null : onChat,
-              icon: openingChat
-                  ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-                  : const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-              label: const Text('Nhắn tin'),
-            ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Text(
+                'Nhấn để xem chi tiết',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey.shade500,
+                ),
+              ),
+              const Spacer(),
+              FilledButton.tonalIcon(
+                onPressed: openingChat ? null : onChat,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFEFF6FF),
+                  foregroundColor: const Color(0xFF2563EB),
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  minimumSize: const Size(0, 36),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: openingChat
+                    ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+                    : const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+                label: const Text(
+                  'Nhắn tin',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -731,22 +933,94 @@ class _ApplicationCard extends StatelessWidget {
     switch (status) {
       case 'APPLIED':
         return const Color(0xFF2563EB);
-
       case 'REVIEWING':
         return const Color(0xFFF59E0B);
-
       case 'ACCEPTED':
         return const Color(0xFF16A34A);
-
       case 'REJECTED':
         return const Color(0xFFDC2626);
-
       case 'WITHDRAWN':
-        return Colors.grey;
-
       default:
-        return Colors.grey;
+        return const Color(0xFF64748B);
     }
+  }
+}
+
+class _EmployerAvatar extends StatelessWidget {
+  const _EmployerAvatar({
+    this.imageUrl,
+    this.name,
+    this.fallbackIcon = Icons.work_rounded,
+    this.size = 46,
+  });
+
+  final String? imageUrl;
+  final String? name;
+  final IconData fallbackIcon;
+  final double size;
+
+  String _initials(String? rawName) {
+    final cleaned = (rawName ?? '').trim();
+    if (cleaned.isEmpty || cleaned.toLowerCase() == 'nhà tuyển dụng') {
+      return '';
+    }
+    final parts = cleaned.split(RegExp(r'\s+'));
+    if (parts.length == 1) {
+      return parts.first.substring(0, 1).toUpperCase();
+    }
+    return '${parts.first.substring(0, 1)}${parts.last.substring(0, 1)}'
+        .toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = imageUrl?.trim() ?? '';
+    if (url.isNotEmpty) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          color: const Color(0xFFF8FAFC),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.network(
+            url,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => _fallback(),
+          ),
+        ),
+      );
+    }
+
+    return _fallback();
+  }
+
+  Widget _fallback() {
+    final initials = _initials(name);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: const Color(0xFF2563EB).withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(13),
+      ),
+      alignment: Alignment.center,
+      child: initials.isNotEmpty
+          ? Text(
+        initials,
+        style: TextStyle(
+          color: const Color(0xFF1D4ED8),
+          fontSize: size * 0.35,
+          fontWeight: FontWeight.w800,
+        ),
+      )
+          : Icon(fallbackIcon, color: const Color(0xFF2563EB), size: 22),
+    );
   }
 }
 
@@ -755,11 +1029,15 @@ class _InfoRow extends StatelessWidget {
     required this.icon,
     required this.text,
     this.distanceKm,
+    this.textColor,
+    this.fontWeight,
   });
 
   final IconData icon;
   final String text;
   final double? distanceKm;
+  final Color? textColor;
+  final FontWeight? fontWeight;
 
   @override
   Widget build(BuildContext context) {
@@ -770,7 +1048,7 @@ class _InfoRow extends StatelessWidget {
           size: 16,
           color: distanceKm != null
               ? const Color(0xFF2563EB)
-              : Colors.grey.shade500,
+              : (textColor ?? Colors.grey.shade500),
         ),
         const SizedBox(width: 6),
         Expanded(
@@ -778,7 +1056,11 @@ class _InfoRow extends StatelessWidget {
             text,
             maxLines: distanceKm != null ? 1 : 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+            style: TextStyle(
+              fontSize: 12.5,
+              color: textColor ?? Colors.grey.shade700,
+              fontWeight: fontWeight ?? FontWeight.w500,
+            ),
           ),
         ),
         if (distanceKm != null) ...[
@@ -807,10 +1089,12 @@ class _InfoRow extends StatelessWidget {
 
 class _EmptyView extends StatelessWidget {
   const _EmptyView({
+    required this.icon,
     required this.title,
     required this.subtitle,
   });
 
+  final IconData icon;
   final String title;
   final String subtitle;
 
@@ -818,33 +1102,40 @@ class _EmptyView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(30),
+        padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 86,
-              height: 86,
+              width: 76,
+              height: 76,
               decoration: BoxDecoration(
                 color: const Color(0xFF2563EB).withValues(alpha: 0.08),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.work_history_outlined,
-                size: 40,
-                color: Color(0xFF2563EB),
+              child: Icon(
+                icon,
+                size: 36,
+                color: const Color(0xFF2563EB),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             Text(
               title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               subtitle,
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey.shade600, height: 1.5),
+              style: TextStyle(
+                color: Colors.grey.shade600,
+                fontSize: 13,
+                height: 1.45,
+              ),
             ),
           ],
         ),
@@ -863,22 +1154,47 @@ class _ErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(30),
+        padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
-              Icons.cloud_off_rounded,
-              size: 45,
-              color: Colors.redAccent,
+            Container(
+              width: 68,
+              height: 68,
+              decoration: BoxDecoration(
+                color: Colors.redAccent.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.cloud_off_rounded,
+                size: 34,
+                color: Colors.redAccent,
+              ),
             ),
             const SizedBox(height: 14),
-            Text(message, textAlign: TextAlign.center),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             const SizedBox(height: 14),
-            OutlinedButton.icon(
+            FilledButton.tonalIcon(
               onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Thử lại'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFEFF6FF),
+                foregroundColor: const Color(0xFF2563EB),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text(
+                'Thử lại',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
           ],
         ),

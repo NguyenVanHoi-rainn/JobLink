@@ -245,7 +245,7 @@ export class CandidateMatchingService {
       reliabilityScore,
       completedAppointments: application.worker.completedAppointments,
       noShowCount: application.worker.noShowCount,
-      urgentJob: application.job.urgent,
+      urgentJob: false,
     };
 
     const reqSkills = new Set(

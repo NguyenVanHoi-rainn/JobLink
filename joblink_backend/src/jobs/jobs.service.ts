@@ -41,7 +41,7 @@ export class JobsService {
     identityVerifiedAt: Date | null;
     taxVerifiedAt: Date | null;
   }) {
-    const isVip =
+    const isVerifiedCompany =
       employer.employerType === 'COMPANY' &&
       employer.verificationStatus === 'VERIFIED';
     const individualVerified =
@@ -50,8 +50,8 @@ export class JobsService {
       Boolean(employer.identityVerifiedAt);
 
     return {
-      isVip,
-      verificationLabel: isVip
+      isVip: isVerifiedCompany,
+      verificationLabel: isVerifiedCompany
         ? 'Doanh nghiệp uy tín'
         : individualVerified
           ? 'Cá nhân đã xác thực'
@@ -67,7 +67,6 @@ export class JobsService {
     return trimmed.length > 0 ? trimmed : null;
   }
 
-
   private detectUnsafeJobContent(
     ...fields: Array<string | null | undefined>
   ): string | null {
@@ -78,15 +77,18 @@ export class JobsService {
 
     const blockedPatterns: Array<{ pattern: RegExp; label: string }> = [
       {
-        pattern: /(đặt\s*cọc|nạp\s*tiền|chuyển\s*khoản\s*trước|thu\s*phí\s*hồ\s*sơ|đóng\s*phí)/i,
+        pattern:
+          /(đặt\s*cọc|nạp\s*tiền|chuyển\s*khoản\s*trước|thu\s*phí\s*hồ\s*sơ|đóng\s*phí)/i,
         label: 'nghi ngờ lừa đảo - yêu cầu đặt cọc hoặc thu phí ứng viên',
       },
       {
-        pattern: /(việc\s*nhẹ\s*lương\s*cao|thu\s*nhập\s*khủng\s*tại\s*nhà|cộng\s*tác\s*viên\s*chốt\s*đơn)/i,
+        pattern:
+          /(việc\s*nhẹ\s*lương\s*cao|thu\s*nhập\s*khủng\s*tại\s*nhà|cộng\s*tác\s*viên\s*chốt\s*đơn)/i,
         label: 'nghi ngờ lừa đảo - nội dung quảng cáo việc nhẹ lương cao',
       },
       {
-        pattern: /(cá\s*độ|tài\s*xỉu|lô\s*đề|xóc\s*đĩa|nổ\s*hũ|gái\s*gọi|kích\s*dục)/i,
+        pattern:
+          /(cá\s*độ|tài\s*xỉu|lô\s*đề|xóc\s*đĩa|nổ\s*hũ|gái\s*gọi|kích\s*dục)/i,
         label: 'nội dung vi phạm pháp luật hoặc thuần phong mỹ tục',
       },
     ];
@@ -99,6 +101,7 @@ export class JobsService {
 
     return null;
   }
+
   // =====================================================
   // EMPLOYER PROFILE
   // =====================================================
@@ -108,7 +111,6 @@ export class JobsService {
       where: {
         userId,
       },
-
       include: {
         user: {
           select: {
@@ -196,7 +198,6 @@ export class JobsService {
       where: {
         id: employer.id,
       },
-
       data: {
         ...((dto.companyName !== undefined ||
           (employerType === 'INDIVIDUAL' && dto.contactName !== undefined)) && {
@@ -237,8 +238,8 @@ export class JobsService {
           address: this.normalizeNullableText(dto.address),
         }),
 
-        ...(dto.logoUrl !== undefined && {
-          logoUrl: this.normalizeNullableText(dto.logoUrl),
+        ...(dto.avatarUrl !== undefined && {
+          avatarUrl: this.normalizeNullableText(dto.avatarUrl),
         }),
 
         ...(dto.taxCode !== undefined && {
@@ -257,8 +258,6 @@ export class JobsService {
           website: this.normalizeNullableText(dto.website),
         }),
 
-        // Nếu Employer đã VERIFIED nhưng thay đổi
-        // thông tin pháp lý thì yêu cầu xác minh lại.
         ...(employer.verificationStatus === 'VERIFIED' &&
           identityChanged && {
             verificationStatus: 'UNVERIFIED',
@@ -322,10 +321,8 @@ export class JobsService {
       where: {
         id: employer.id,
       },
-
       data: {
         verificationStatus: 'PENDING',
-
         rejectionReason: null,
       },
     });
@@ -366,7 +363,6 @@ export class JobsService {
         id: {
           in: skillIds,
         },
-
         status: true,
       },
     });
@@ -377,7 +373,6 @@ export class JobsService {
       );
     }
   }
-
 
   private async resolveSkillIds(
     tx: any,
@@ -406,6 +401,7 @@ export class JobsService {
 
     return Array.from(finalIds);
   }
+
   // =====================================================
   // DISTANCE
   // =====================================================
@@ -417,11 +413,9 @@ export class JobsService {
     lon2: number,
   ) {
     const earthRadius = 6371;
-
     const toRad = (value: number) => (value * Math.PI) / 180;
 
     const dLat = toRad(lat2 - lat1);
-
     const dLon = toRad(lon2 - lon1);
 
     const a =
@@ -458,7 +452,6 @@ export class JobsService {
 
   private formatTimeValue(value: Date) {
     const hours = value.getUTCHours().toString().padStart(2, '0');
-
     const minutes = value.getUTCMinutes().toString().padStart(2, '0');
 
     return `${hours}:${minutes}`;
@@ -519,23 +512,10 @@ export class JobsService {
   async createJob(userId: string, dto: CreateJobDto) {
     const employer = await this.getEmployer(userId);
 
-    // =====================================================
-    // CATEGORY
-    // =====================================================
-
     await this.validateCategory(dto.categoryId);
 
-    // =====================================================
-    // SKILLS
-    // =====================================================
-
     const skillIds = dto.skillIds ?? [];
-
     await this.validateSkills(skillIds);
-
-    // =====================================================
-    // LOCATION
-    // =====================================================
 
     if ((dto.latitude === undefined) !== (dto.longitude === undefined)) {
       throw new BadRequestException(
@@ -543,15 +523,7 @@ export class JobsService {
       );
     }
 
-    // =====================================================
-    // SCHEDULE
-    // =====================================================
-
     this.validateJobSchedule(dto.startTime, dto.endTime, dto.workDays);
-
-    // =====================================================
-    // DEADLINE
-    // =====================================================
 
     if (dto.deadline && new Date(dto.deadline) <= new Date()) {
       throw new BadRequestException(
@@ -559,90 +531,34 @@ export class JobsService {
       );
     }
 
-    // =====================================================
-    // URGENT
-    // =====================================================
-
-    const urgent = dto.urgent ?? false;
-
-    if (urgent && !dto.urgentUntil) {
-      throw new BadRequestException(
-        'Tin tuyển gấp phải có thời gian kết thúc tuyển gấp',
-      );
-    }
-
-    if (dto.urgentUntil && new Date(dto.urgentUntil) <= new Date()) {
-      throw new BadRequestException(
-        'Thời gian tuyển gấp phải lớn hơn thời điểm hiện tại',
-      );
-    }
-
-    // =====================================================
-    // CREATE
-    // =====================================================
-
     return this.prisma.$transaction(async (tx) => {
       const job = await tx.job.create({
         data: {
           employerId: employer.id,
-
           categoryId: dto.categoryId,
-
           title: dto.title.trim(),
-
           description: dto.description.trim(),
-
           requirements: this.normalizeNullableText(dto.requirements ?? ''),
 
-          // ===========================================
           // SALARY
-          // ===========================================
-
           salary: dto.salary,
-
           salaryType: dto.salaryType,
 
-          // ===========================================
           // LOCATION
-          // ===========================================
-
           location: dto.location.trim(),
-
           latitude: dto.latitude ?? null,
-
           longitude: dto.longitude ?? null,
 
-          // ===========================================
           // SCHEDULE
-          // ===========================================
-
           shiftType: dto.shiftType,
-
           startTime: this.timeStringToDate(dto.startTime),
-
           endTime: this.timeStringToDate(dto.endTime),
-
           workDays: dto.workDays,
 
-          // ===========================================
-          // URGENT
-          // ===========================================
-
-          urgent,
-
-          urgentUntil:
-            urgent && dto.urgentUntil ? new Date(dto.urgentUntil) : null,
-
-          // ===========================================
           // CV
-          // ===========================================
-
           cvRequired: dto.cvRequired ?? false,
 
-          // ===========================================
           // DEADLINE
-          // ===========================================
-
           deadline: dto.deadline ? new Date(dto.deadline) : null,
 
           workType: dto.workType ?? null,
@@ -656,10 +572,6 @@ export class JobsService {
           status: 'DRAFT',
         },
       });
-
-      // =================================================
-      // SKILLS
-      // =================================================
 
       const allSkillIds = await this.resolveSkillIds(
         tx,
@@ -680,10 +592,8 @@ export class JobsService {
         where: {
           id: job.id,
         },
-
         include: {
           category: true,
-
           jobSkills: {
             include: {
               skill: true,
@@ -693,6 +603,7 @@ export class JobsService {
       });
     });
   }
+
   // =====================================================
   // EMPLOYER JOB LIST
   // =====================================================
@@ -704,23 +615,19 @@ export class JobsService {
       where: {
         employerId: employer.id,
       },
-
       include: {
         category: true,
-
         jobSkills: {
           include: {
             skill: true,
           },
         },
-
         _count: {
           select: {
             applications: true,
           },
         },
       },
-
       orderBy: {
         createdAt: 'desc',
       },
@@ -737,19 +644,15 @@ export class JobsService {
     const job = await this.prisma.job.findFirst({
       where: {
         id: jobId,
-
         employerId: employer.id,
       },
-
       include: {
         category: true,
-
         jobSkills: {
           include: {
             skill: true,
           },
         },
-
         _count: {
           select: {
             applications: true,
@@ -798,25 +701,14 @@ export class JobsService {
         `Nội dung tin tuyển dụng không hợp lệ do ${unsafeReason}.`,
       );
     }
-    // =====================================================
-    // CATEGORY
-    // =====================================================
 
     if (dto.categoryId !== undefined) {
       await this.validateCategory(dto.categoryId);
     }
 
-    // =====================================================
-    // SKILLS
-    // =====================================================
-
     if (dto.skillIds !== undefined) {
       await this.validateSkills(dto.skillIds);
     }
-
-    // =====================================================
-    // LOCATION
-    // =====================================================
 
     const nextLatitude =
       dto.latitude !== undefined
@@ -837,12 +729,6 @@ export class JobsService {
         'Latitude và longitude phải được cập nhật cùng nhau',
       );
     }
-
-    // =====================================================
-    // SCHEDULE
-    // Dùng dữ liệu mới nếu có,
-    // nếu không thì lấy dữ liệu hiện tại.
-    // =====================================================
 
     const nextStartTime =
       dto.startTime ??
@@ -875,10 +761,6 @@ export class JobsService {
       }
     }
 
-    // =====================================================
-    // DEADLINE
-    // =====================================================
-
     if (
       dto.deadline !== undefined &&
       dto.deadline !== null &&
@@ -889,50 +771,12 @@ export class JobsService {
       );
     }
 
-    // =====================================================
-    // URGENT
-    // =====================================================
-
-    const nextUrgent = dto.urgent ?? job.urgent;
-
-    let nextUrgentUntil: Date | null = job.urgentUntil;
-
-    if (dto.urgentUntil !== undefined) {
-      nextUrgentUntil =
-        dto.urgentUntil === null ? null : new Date(dto.urgentUntil);
-    }
-
-    if (!nextUrgent) {
-      nextUrgentUntil = null;
-    }
-
-    if (nextUrgent && nextUrgentUntil === null) {
-      throw new BadRequestException(
-        'Tin tuyển gấp phải có thời gian kết thúc tuyển gấp',
-      );
-    }
-
-    if (nextUrgentUntil && nextUrgentUntil <= new Date()) {
-      throw new BadRequestException(
-        'Thời gian tuyển gấp phải lớn hơn thời điểm hiện tại',
-      );
-    }
-
-    // =====================================================
-    // UPDATE
-    // =====================================================
-
     return this.prisma.$transaction(async (tx) => {
       await tx.job.update({
         where: {
           id: jobId,
         },
-
         data: {
-          // =============================================
-          // BASIC
-          // =============================================
-
           ...(dto.title !== undefined && {
             title: dto.title.trim(),
           }),
@@ -952,10 +796,6 @@ export class JobsService {
             categoryId: dto.categoryId,
           }),
 
-          // =============================================
-          // SALARY
-          // =============================================
-
           ...(dto.salary !== undefined && {
             salary: dto.salary,
           }),
@@ -963,10 +803,6 @@ export class JobsService {
           ...(dto.salaryType !== undefined && {
             salaryType: dto.salaryType,
           }),
-
-          // =============================================
-          // LOCATION
-          // =============================================
 
           ...(dto.location !== undefined && {
             location: dto.location.trim(),
@@ -979,10 +815,6 @@ export class JobsService {
           ...(dto.longitude !== undefined && {
             longitude: dto.longitude,
           }),
-
-          // =============================================
-          // SCHEDULE
-          // =============================================
 
           ...(dto.shiftType !== undefined && {
             shiftType: dto.shiftType,
@@ -1000,48 +832,34 @@ export class JobsService {
             workDays: dto.workDays,
           }),
 
-          // =============================================
-          // URGENT
-          // =============================================
-
-          ...(dto.urgent !== undefined && {
-            urgent: dto.urgent,
-          }),
-
-          ...((dto.urgent !== undefined || dto.urgentUntil !== undefined) && {
-            urgentUntil: nextUrgentUntil,
-          }),
-
-          // =============================================
-          // CV
-          // =============================================
-
           ...(dto.cvRequired !== undefined && {
             cvRequired: dto.cvRequired,
           }),
-
-          // =============================================
-          // DEADLINE
-          // =============================================
 
           ...(dto.deadline !== undefined && {
             deadline: dto.deadline === null ? null : new Date(dto.deadline),
           }),
 
           ...(dto.workType !== undefined && { workType: dto.workType }),
-          ...(dto.flexibleSchedule !== undefined && { flexibleSchedule: dto.flexibleSchedule }),
-          ...(dto.payoutFrequency !== undefined && { payoutFrequency: dto.payoutFrequency }),
-          ...(dto.contactPerson !== undefined && { contactPerson: dto.contactPerson }),
-          ...(dto.contactPhone !== undefined && { contactPhone: dto.contactPhone }),
-          ...(dto.experienceLevel !== undefined && { experienceLevel: dto.experienceLevel }),
+          ...(dto.flexibleSchedule !== undefined && {
+            flexibleSchedule: dto.flexibleSchedule,
+          }),
+          ...(dto.payoutFrequency !== undefined && {
+            payoutFrequency: dto.payoutFrequency,
+          }),
+          ...(dto.contactPerson !== undefined && {
+            contactPerson: dto.contactPerson,
+          }),
+          ...(dto.contactPhone !== undefined && {
+            contactPhone: dto.contactPhone,
+          }),
+          ...(dto.experienceLevel !== undefined && {
+            experienceLevel: dto.experienceLevel,
+          }),
           ...(dto.benefits !== undefined && { benefits: dto.benefits }),
           ...(dto.headcount !== undefined && { headcount: dto.headcount }),
         },
       });
-
-      // =================================================
-      // REPLACE SKILLS
-      // =================================================
 
       if (dto.skillIds !== undefined || dto.customSkills !== undefined) {
         const allSkillIds = await this.resolveSkillIds(
@@ -1066,24 +884,17 @@ export class JobsService {
         }
       }
 
-      // =================================================
-      // RESULT
-      // =================================================
-
       return tx.job.findUnique({
         where: {
           id: jobId,
         },
-
         include: {
           category: true,
-
           jobSkills: {
             include: {
               skill: true,
             },
           },
-
           _count: {
             select: {
               applications: true,
@@ -1114,7 +925,6 @@ export class JobsService {
     const job = await this.prisma.job.findFirst({
       where: {
         id: jobId,
-
         employerId: employer.id,
       },
     });
@@ -1131,7 +941,6 @@ export class JobsService {
       where: {
         id: jobId,
       },
-
       data: {
         status: 'CLOSED',
       },
@@ -1260,7 +1069,6 @@ export class JobsService {
       where: {
         status: true,
       },
-
       orderBy: {
         name: 'asc',
       },
@@ -1276,7 +1084,6 @@ export class JobsService {
       where: {
         status: true,
       },
-
       orderBy: {
         name: 'asc',
       },
@@ -1288,14 +1095,6 @@ export class JobsService {
   // =====================================================
 
   async searchJobs(userId: string | undefined, dto: SearchJobsDto) {
-    // =====================================================
-    // WORKER PROFILE
-    //
-    // WorkerProfile KHÔNG bắt buộc để xem / tìm Job.
-    // Nếu có profile thì dùng vị trí đã lưu làm fallback
-    // cho filter khoảng cách.
-    // =====================================================
-
     const worker = userId
       ? await this.prisma.workerProfile.findUnique({
           where: {
@@ -1303,10 +1102,6 @@ export class JobsService {
           },
         })
       : null;
-
-    // =====================================================
-    // VALIDATION - SALARY
-    // =====================================================
 
     if (
       dto.minSalary !== undefined &&
@@ -1318,26 +1113,11 @@ export class JobsService {
       );
     }
 
-    // =====================================================
-    // VALIDATION - LOCATION
-    //
-    // Nếu client tự truyền tọa độ thì phải có đủ cả 2.
-    // =====================================================
-
     if ((dto.latitude === undefined) !== (dto.longitude === undefined)) {
       throw new BadRequestException(
         'Phải cung cấp đầy đủ latitude và longitude',
       );
     }
-
-    // =====================================================
-    // LOCATION ORIGIN
-    //
-    // Thứ tự ưu tiên:
-    // 1. Tọa độ Flutter truyền lên
-    // 2. Tọa độ lưu trong WorkerProfile
-    // 3. undefined nếu chưa có vị trí
-    // =====================================================
 
     const workerLatitude =
       worker?.latitude != null ? Number(worker.latitude) : undefined;
@@ -1346,21 +1126,14 @@ export class JobsService {
       worker?.longitude != null ? Number(worker.longitude) : undefined;
 
     const latitude = dto.latitude ?? workerLatitude;
-
     const longitude = dto.longitude ?? workerLongitude;
 
-    // Chỉ khi Worker thực sự lọc theo khoảng cách
-    // mới bắt buộc phải có vị trí.
     if (
       dto.maxDistanceKm !== undefined &&
       (latitude === undefined || longitude === undefined)
     ) {
       throw new BadRequestException('Cần có vị trí để lọc theo khoảng cách');
     }
-
-    // =====================================================
-    // BASE CONDITIONS
-    // =====================================================
 
     const andConditions: any[] = [
       {
@@ -1376,16 +1149,6 @@ export class JobsService {
         ],
       },
     ];
-
-    // =====================================================
-    // KEYWORD
-    //
-    // Tìm trong:
-    // - tên Job
-    // - mô tả
-    // - địa điểm
-    // - tên lĩnh vực
-    // =====================================================
 
     const keyword = dto.keyword?.trim();
 
@@ -1422,10 +1185,6 @@ export class JobsService {
       });
     }
 
-    // =====================================================
-    // LOCATION TEXT
-    // =====================================================
-
     const locationText = dto.location?.trim();
 
     if (locationText && locationText.length > 0) {
@@ -1437,51 +1196,17 @@ export class JobsService {
       });
     }
 
-    // =====================================================
-    // SALARY TYPE
-    //
-    // HOURLY
-    // DAILY
-    // SHIFT
-    // MONTHLY
-    // FIXED
-    // =====================================================
-
     if (dto.salaryType !== undefined) {
       andConditions.push({
         salaryType: dto.salaryType,
       });
     }
 
-    // =====================================================
-    // SHIFT TYPE
-    //
-    // MORNING
-    // AFTERNOON
-    // EVENING
-    // NIGHT
-    // FLEXIBLE
-    // =====================================================
-
     if (dto.shiftType !== undefined) {
       andConditions.push({
         shiftType: dto.shiftType,
       });
     }
-
-    // =====================================================
-    // WORK DAYS
-    //
-    // Chỉ cần Job chứa ÍT NHẤT 1 ngày Worker chọn.
-    //
-    // Ví dụ Worker chọn:
-    // SATURDAY, SUNDAY
-    //
-    // Job làm:
-    // FRIDAY, SATURDAY
-    //
-    // => vẫn match vì có SATURDAY.
-    // =====================================================
 
     if (dto.workDays !== undefined && dto.workDays.length > 0) {
       andConditions.push({
@@ -1490,12 +1215,6 @@ export class JobsService {
         },
       });
     }
-
-    // =====================================================
-    // SKILLS
-    //
-    // Job có ít nhất một skill nằm trong danh sách lọc.
-    // =====================================================
 
     if (dto.skillIds !== undefined && dto.skillIds.length > 0) {
       andConditions.push({
@@ -1509,21 +1228,9 @@ export class JobsService {
       });
     }
 
-    // =====================================================
-    // QUERY DATABASE
-    //
-    // Chỉ lấy:
-    // - PUBLISHED
-    // - chưa hết deadline
-    // =====================================================
-
     const jobs = await this.prisma.job.findMany({
       where: {
         status: 'PUBLISHED',
-
-        // ===============================================
-        // CATEGORY
-        // ===============================================
 
         ...(dto.categoryId
           ? {
@@ -1539,19 +1246,11 @@ export class JobsService {
             }
           : {}),
 
-        // ===============================================
-        // CV
-        // ===============================================
-
         ...(dto.cvRequired !== undefined
           ? {
               cvRequired: dto.cvRequired,
             }
           : {}),
-
-        // ===============================================
-        // SALARY RANGE
-        // ===============================================
 
         ...(dto.minSalary !== undefined || dto.maxSalary !== undefined
           ? {
@@ -1561,7 +1260,6 @@ export class JobsService {
                       gte: dto.minSalary,
                     }
                   : {}),
-
                 ...(dto.maxSalary !== undefined
                   ? {
                       lte: dto.maxSalary,
@@ -1575,56 +1273,27 @@ export class JobsService {
       },
 
       include: {
-        // ===============================================
-        // CATEGORY
-        // ===============================================
-
         category: true,
-
-        // ===============================================
-        // EMPLOYER
-        // ===============================================
-
         employer: {
           select: {
             id: true,
-
             companyName: true,
-
-            logoUrl: true,
-
+            avatarUrl: true,
             address: true,
-
             employerType: true,
-
             phoneVerifiedAt: true,
-
             identityVerifiedAt: true,
-
             taxVerifiedAt: true,
-
             verificationStatus: true,
-
             responseRate: true,
-
             avgResponseMinutes: true,
           },
         },
-
-        // ===============================================
-        // SKILLS
-        // ===============================================
-
         jobSkills: {
           include: {
             skill: true,
           },
         },
-
-        // ===============================================
-        // APPLICATION COUNT
-        // ===============================================
-
         _count: {
           select: {
             applications: true,
@@ -1632,23 +1301,12 @@ export class JobsService {
         },
       },
 
-      // Mặc định newest trước.
       orderBy: {
         createdAt: 'desc',
       },
     });
 
-    // =====================================================
-    // CALCULATE EXTRA VALUES
-    // =====================================================
-
-    const now = new Date();
-
     let result = jobs.map((job) => {
-      // ===============================================
-      // DISTANCE
-      // ===============================================
-
       let distanceKm: number | null = null;
 
       if (
@@ -1667,33 +1325,15 @@ export class JobsService {
         distanceKm = Math.round(distanceKm * 10) / 10;
       }
 
-      // ===============================================
-      // EFFECTIVE URGENT
-      //
-      // urgent=true nhưng urgentUntil đã qua
-      // thì Worker không còn thấy là tuyển gấp.
-      // ===============================================
-
-      const isUrgent =
-        job.urgent && (job.urgentUntil === null || job.urgentUntil > now);
-
       return {
         ...job,
-
         employer: {
           ...job.employer,
           ...this.getPublicEmployerTrustInfo(job.employer),
         },
-
         distanceKm,
-
-        isUrgent,
       };
     });
-
-    // =====================================================
-    // DISTANCE FILTER
-    // =====================================================
 
     if (dto.maxDistanceKm !== undefined) {
       result = result.filter(
@@ -1702,22 +1342,7 @@ export class JobsService {
       );
     }
 
-    // =====================================================
-    // URGENT FILTER
-    // =====================================================
-
-    if (dto.urgent !== undefined) {
-      result = result.filter((job) => job.isUrgent === dto.urgent);
-    }
-
-    // =====================================================
-    // SORT
-    // =====================================================
-
     result.sort((a, b) => {
-      const urgentDiff = Number(b.isUrgent) - Number(a.isUrgent);
-      if (urgentDiff !== 0) return urgentDiff;
-
       const priorityDifference =
         Number(this.getPublicEmployerTrustInfo(b.employer).isVip) -
         Number(this.getPublicEmployerTrustInfo(a.employer).isVip);
@@ -1727,10 +1352,6 @@ export class JobsService {
     });
 
     switch (dto.sort) {
-      // ===================================================
-      // SALARY LOW -> HIGH
-      // ===================================================
-
       case JobSortDto.SALARY_ASC:
         result.sort((a, b) => {
           const salA = this.getNormalizedHourlySalary(a);
@@ -1742,12 +1363,7 @@ export class JobsService {
 
           return salA - salB;
         });
-
         break;
-
-      // ===================================================
-      // SALARY HIGH -> LOW
-      // ===================================================
 
       case JobSortDto.SALARY_DESC:
         result.sort((a, b) => {
@@ -1760,71 +1376,35 @@ export class JobsService {
 
           return salB - salA;
         });
-
         break;
-
-      // ===================================================
-      // DISTANCE
-      // ===================================================
 
       case JobSortDto.DISTANCE:
         result.sort((a, b) => {
-          if (a.distanceKm === null && b.distanceKm === null) {
-            return 0;
-          }
-
-          if (a.distanceKm === null) {
-            return 1;
-          }
-
-          if (b.distanceKm === null) {
-            return -1;
-          }
+          if (a.distanceKm === null && b.distanceKm === null) return 0;
+          if (a.distanceKm === null) return 1;
+          if (b.distanceKm === null) return -1;
 
           return a.distanceKm - b.distanceKm;
         });
-
         break;
-
-      // ===================================================
-      // NEWEST
-      // ===================================================
 
       case JobSortDto.NEWEST:
       default:
-        // Prisma đã orderBy createdAt DESC.
         break;
     }
 
-    // =====================================================
-    // PAGINATION
-    // =====================================================
-
     const page = dto.page ?? 1;
-
     const limit = dto.limit ?? 20;
-
     const total = result.length;
-
     const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
-
     const start = (page - 1) * limit;
-
     const items = result.slice(start, start + limit);
-
-    // =====================================================
-    // RESPONSE
-    // =====================================================
 
     return {
       page,
-
       limit,
-
       total,
-
       totalPages,
-
       items,
     };
   }
@@ -1837,14 +1417,11 @@ export class JobsService {
     const job = await this.prisma.job.findFirst({
       where: {
         id: jobId,
-
         status: 'PUBLISHED',
-
         OR: [
           {
             deadline: null,
           },
-
           {
             deadline: {
               gt: new Date(),
@@ -1852,38 +1429,24 @@ export class JobsService {
           },
         ],
       },
-
       include: {
         category: true,
-
         employer: {
           select: {
             id: true,
-
             companyName: true,
-
             description: true,
-
-            logoUrl: true,
-
+            avatarUrl: true,
             address: true,
-
             employerType: true,
-
             phoneVerifiedAt: true,
-
             identityVerifiedAt: true,
-
             taxVerifiedAt: true,
-
             verificationStatus: true,
-
             responseRate: true,
-
             avgResponseMinutes: true,
           },
         },
-
         jobSkills: {
           include: {
             skill: true,

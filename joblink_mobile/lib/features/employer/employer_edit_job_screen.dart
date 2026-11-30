@@ -1,10 +1,10 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
-import 'job_location_picker_screen.dart';
+import '../../services/employer_job_service.dart';
 import 'employer_job_form_widgets.dart';
 import 'job_draft_helper.dart';
-import '../../services/employer_job_service.dart';
+import 'job_location_picker_screen.dart';
 
 class EmployerEditJobScreen extends StatefulWidget {
   const EmployerEditJobScreen({super.key, required this.jobId});
@@ -17,6 +17,7 @@ class EmployerEditJobScreen extends StatefulWidget {
 
 class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
   static const Color _primary = Color(0xFF2563EB);
+  static const Color _background = Color(0xFFF6F8FC);
 
   final EmployerJobService _service = EmployerJobService();
 
@@ -60,13 +61,23 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
   String? _error;
 
   // =====================================================
-  // INIT
+  // INIT & DISPOSE
   // =====================================================
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    _requirementsController.dispose();
+    _salaryController.dispose();
+    _locationController.dispose();
+    super.dispose();
   }
 
   // =====================================================
@@ -427,17 +438,82 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final canEdit = !_loading && _error == null && _status != 'HIDDEN';
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FB),
+      backgroundColor: _background,
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
-        title: const Text(
-          'Sửa tin tuyển dụng',
-          style: TextStyle(fontWeight: FontWeight.w700),
+        elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: const Color(0xFFE2E8F0)),
+        ),
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Sửa tin tuyển dụng',
+              style: TextStyle(
+                fontSize: 17.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            Text(
+              'Cập nhật nội dung, lịch làm & yêu cầu ứng tuyển',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF64748B),
+              ),
+            ),
+          ],
         ),
       ),
       body: _buildBody(),
+      bottomNavigationBar: canEdit
+          ? SafeArea(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+          ),
+          child: SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              style: FilledButton.styleFrom(
+                backgroundColor: _primary,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: _saving
+                  ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+                  : const Icon(Icons.save_outlined, size: 19),
+              label: const Text(
+                'Lưu thay đổi',
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
+          : null,
     );
   }
 
@@ -450,35 +526,77 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.cloud_off_rounded,
-                size: 48,
-                color: Colors.redAccent,
-              ),
-              const SizedBox(height: 12),
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: _load,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Thử lại'),
-              ),
-            ],
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 44,
+                  color: Colors.redAccent,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Thử lại'),
+                ),
+              ],
+            ),
           ),
         ),
       );
     }
 
     if (_status == 'HIDDEN') {
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Tin tuyển dụng đang bị Admin ẩn nên hiện tại không thể chỉnh sửa.',
-            textAlign: TextAlign.center,
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.visibility_off_outlined,
+                  size: 44,
+                  color: Color(0xFF64748B),
+                ),
+                SizedBox(height: 12),
+                Text(
+                  'Tin tuyển dụng đang bị Admin ẩn nên hiện tại không thể chỉnh sửa.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF334155),
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -487,10 +605,10 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
     return Form(
       key: _formKey,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 18, 18, 30),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
         children: [
           _buildStatusCard(),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // =================================================
           // BASIC
@@ -503,7 +621,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                 controller: _titleController,
                 decoration: _inputDecoration(
                   label: 'Tên công việc *',
-                  icon: Icons.work_outline,
+                  icon: Icons.work_outline_rounded,
                 ),
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
@@ -543,27 +661,41 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _suggestDraftText,
-                icon: const Icon(Icons.edit_note_rounded),
-                label: const Text('Tạo gợi ý mô tả và yêu cầu'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 46),
-                  foregroundColor: _primary,
-                  side: const BorderSide(color: Color(0xFFBFDBFE)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+              SizedBox(
+                width: double.infinity,
+                height: 42,
+                child: OutlinedButton.icon(
+                  onPressed: _suggestDraftText,
+                  icon: const Icon(Icons.edit_note_rounded, size: 19),
+                  label: const Text(
+                    'Tạo gợi ý mô tả và yêu cầu',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _primary,
+                    backgroundColor: const Color(0xFFEFF6FF),
+                    side: const BorderSide(color: Color(0xFFBFDBFE)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
               const SizedBox(height: 7),
-              Text(
-                'Gợi ý mẫu tạo tại thiết bị, không dùng AI. Bạn sẽ xem lại '
-                    'trước khi áp dụng và có thể chỉnh sửa trước khi đăng.',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              const Text(
+                'Gợi ý mẫu tạo tại thiết bị, không dùng AI. Bạn sẽ xem lại trước khi áp dụng và có thể chỉnh sửa trước khi lưu.',
+                style: TextStyle(
+                  color: Color(0xFF64748B),
+                  fontSize: 12,
+                  height: 1.35,
+                ),
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
+                key: ValueKey('cat_$_categoryId'),
                 initialValue: _categoryId,
                 isExpanded: true,
                 decoration: _inputDecoration(
@@ -593,7 +725,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // =================================================
           // SALARY
@@ -619,6 +751,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
+                key: ValueKey('sal_$_salaryType'),
                 initialValue: _salaryType,
                 decoration: _inputDecoration(
                   label: 'Đơn vị lương *',
@@ -644,18 +777,18 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // =================================================
           // LOCATION & MAP PICKER
           // =================================================
           _section(
-            title: 'Địa điểm',
+            title: 'Địa điểm làm việc',
             children: [
               TextFormField(
                 controller: _locationController,
                 decoration: _inputDecoration(
-                  label: 'Địa điểm làm việc *',
+                  label: 'Địa chỉ hiển thị (bằng chữ) *',
                   icon: Icons.location_on_outlined,
                 ),
                 validator: (value) {
@@ -666,49 +799,67 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                 },
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final result = await Navigator.push<JobLocationResult>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => JobLocationPickerScreen(
-                        initialLatitude: _latitude,
-                        initialLongitude: _longitude,
+              SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final result = await Navigator.push<JobLocationResult>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => JobLocationPickerScreen(
+                          initialLatitude: _latitude,
+                          initialLongitude: _longitude,
+                        ),
                       ),
-                    ),
-                  );
-                  if (result != null) {
-                    setState(() {
-                      _latitude = result.latitude;
-                      _longitude = result.longitude;
-                    });
-                  }
-                },
-                icon: Icon(
-                  _latitude != null
-                      ? Icons.check_circle_rounded
-                      : Icons.map_outlined,
-                  color: _latitude != null ? Colors.green : _primary,
-                ),
-                label: Text(
-                  _latitude != null
-                      ? 'Đã ghim vị trí (${_latitude!.toStringAsFixed(4)}, ${_longitude!.toStringAsFixed(4)})'
-                      : 'Chọn vị trí trên bản đồ',
-                  style: TextStyle(
-                    color: _latitude != null ? Colors.green.shade700 : _primary,
+                    );
+                    if (result != null) {
+                      setState(() {
+                        _latitude = result.latitude;
+                        _longitude = result.longitude;
+                      });
+                    }
+                  },
+                  icon: Icon(
+                    _latitude != null
+                        ? Icons.check_circle_rounded
+                        : Icons.map_outlined,
+                    size: 18,
+                    color: _latitude != null
+                        ? const Color(0xFF16A34A)
+                        : _primary,
                   ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                  label: Text(
+                    _latitude != null
+                        ? 'Đã ghim vị trí (${_latitude!.toStringAsFixed(4)}, ${_longitude!.toStringAsFixed(4)})'
+                        : 'Chọn vị trí trên bản đồ',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: _latitude != null
+                          ? const Color(0xFF15803D)
+                          : _primary,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: _latitude != null
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFF8FAFC),
+                    side: BorderSide(
+                      color: _latitude != null
+                          ? const Color(0xFFA7F3D0)
+                          : const Color(0xFFE2E8F0),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // =================================================
           // SCHEDULE
@@ -718,6 +869,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
             subtitle: 'Khung giờ áp dụng cho các ngày đã chọn.',
             children: [
               DropdownButtonFormField<String>(
+                key: ValueKey('shift_$_shiftType'),
                 initialValue: _shiftType,
                 decoration: _inputDecoration(
                   label: 'Ca làm *',
@@ -745,7 +897,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                 children: [
                   Expanded(
                     child: _TimeSelector(
-                      title: 'Bắt đầu',
+                      title: 'Giờ bắt đầu',
                       time: _startTime,
                       onTap: _pickStartTime,
                     ),
@@ -753,17 +905,21 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _TimeSelector(
-                      title: 'Kết thúc',
+                      title: 'Giờ kết thúc',
                       time: _endTime,
                       onTap: _pickEndTime,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               const Text(
                 'Ngày làm việc *',
-                style: TextStyle(fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A),
+                ),
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -772,8 +928,28 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                 children: _days.entries.map((entry) {
                   final selected = _selectedWorkDays.contains(entry.key);
                   return FilterChip(
-                    label: Text(entry.value),
+                    label: Text(
+                      entry.value,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        color: selected
+                            ? _primary
+                            : const Color(0xFF475569),
+                      ),
+                    ),
                     selected: selected,
+                    selectedColor: const Color(0xFFEFF6FF),
+                    backgroundColor: const Color(0xFFF8FAFC),
+                    checkmarkColor: _primary,
+                    side: BorderSide(
+                      color: selected
+                          ? const Color(0xFF93C5FD)
+                          : const Color(0xFFE2E8F0),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                     onSelected: (value) {
                       setState(() {
                         if (value) {
@@ -789,7 +965,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // =================================================
           // APPLICATION REQUIREMENTS
@@ -800,10 +976,17 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text(
-                  'Yêu cầu CV',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                  'Yêu cầu CV đính kèm',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
-                subtitle: const Text('Worker phải chọn CV khi ứng tuyển'),
+                subtitle: const Text(
+                  'Ứng viên bắt buộc chọn CV khi nộp hồ sơ',
+                  style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                ),
                 value: _cvRequired,
                 activeThumbColor: _primary,
                 onChanged: (value) {
@@ -812,18 +995,45 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                   });
                 },
               ),
-              const Divider(),
+              const Divider(height: 16, color: Color(0xFFF1F5F9)),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.event_outlined),
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.event_outlined,
+                    size: 20,
+                    color: Color(0xFF334155),
+                  ),
+                ),
                 title: const Text(
                   'Hạn ứng tuyển',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
                 subtitle: Text(
                   _deadline == null ? 'Không đặt hạn' : _formatDate(_deadline!),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight:
+                    _deadline != null ? FontWeight.w600 : FontWeight.w400,
+                    color: _deadline != null
+                        ? _primary
+                        : const Color(0xFF64748B),
+                  ),
                 ),
-                trailing: const Icon(Icons.chevron_right_rounded),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF94A3B8),
+                ),
                 onTap: _pickDeadline,
               ),
               if (_deadline != null)
@@ -831,26 +1041,35 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                   alignment: Alignment.centerRight,
                   child: TextButton.icon(
                     onPressed: _clearDeadline,
-                    icon: const Icon(Icons.close_rounded),
-                    label: const Text('Bỏ hạn ứng tuyển'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFFDC2626),
+                    ),
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    label: const Text(
+                      'Bỏ hạn ứng tuyển',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // =================================================
           // SKILLS
           // =================================================
           _section(
-            title: 'Kỹ năng',
+            title: 'Kỹ năng ưu tiên',
             subtitle: 'Không bắt buộc',
             children: [
               if (_skills.isEmpty)
-                Text(
-                  'Chưa có kỹ năng.',
-                  style: TextStyle(color: Colors.grey.shade600),
+                const Text(
+                  'Chưa có danh sách kỹ năng.',
+                  style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
                 )
               else
                 Wrap(
@@ -863,8 +1082,29 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                         id != null && _selectedSkillIds.contains(id);
 
                     return FilterChip(
-                      label: Text(name),
                       selected: selected,
+                      selectedColor: const Color(0xFFEFF6FF),
+                      backgroundColor: const Color(0xFFF8FAFC),
+                      checkmarkColor: _primary,
+                      side: BorderSide(
+                        color: selected
+                            ? const Color(0xFF93C5FD)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      label: Text(
+                        name,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight:
+                          selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected
+                              ? _primary
+                              : const Color(0xFF334155),
+                        ),
+                      ),
                       onSelected: id == null
                           ? null
                           : (value) {
@@ -881,30 +1121,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                 ),
             ],
           ),
-
-          const SizedBox(height: 22),
-
-          // =================================================
-          // SAVE
-          // =================================================
-          FilledButton.icon(
-            onPressed: _saving ? null : _save,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 54),
-              backgroundColor: _primary,
-            ),
-            icon: _saving
-                ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Colors.white,
-              ),
-            )
-                : const Icon(Icons.save_outlined),
-            label: const Text('Lưu thay đổi'),
-          ),
         ],
       ),
     );
@@ -915,41 +1131,82 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
   // =====================================================
 
   Widget _buildStatusCard() {
-    final (label, icon, color) = switch (_status) {
-      'PUBLISHED' => ('Đang tuyển', Icons.public_rounded, Colors.green),
-      'CLOSED' => ('Đã đóng', Icons.lock_outline_rounded, Colors.orange),
-      _ => ('Bản nháp', Icons.edit_note_rounded, Colors.blueGrey),
+    final (label, subtitle, icon, color) = switch (_status) {
+      'PUBLISHED' => (
+      'Đang tuyển',
+      'Tin đang hiển thị công khai với ứng viên',
+      Icons.public_rounded,
+      const Color(0xFF16A34A),
+      ),
+      'CLOSED' => (
+      'Đã đóng',
+      'Tin đã ngừng nhận hồ sơ ứng tuyển mới',
+      Icons.lock_outline_rounded,
+      const Color(0xFFD97706),
+      ),
+      _ => (
+      'Bản nháp',
+      'Tin chưa được đăng công khai',
+      Icons.edit_note_rounded,
+      const Color(0xFF475569),
+      ),
     };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Row(
         children: [
-          Icon(icon, color: color),
-          const SizedBox(width: 10),
-          const Expanded(
-            child: Text(
-              'Trạng thái tin',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
               color: color.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: color, size: 20),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Trạng thái tin tuyển dụng',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
               label,
               style: TextStyle(
                 color: color,
                 fontWeight: FontWeight.w700,
-                fontSize: 12,
+                fontSize: 11.5,
               ),
             ),
           ),
@@ -1099,20 +1356,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
 
     return '${two(value.day)}/${two(value.month)}/${value.year}';
   }
-
-  // =====================================================
-  // DISPOSE
-  // =====================================================
-
-  @override
-  void dispose() {
-    _titleController.dispose();
-    _descriptionController.dispose();
-    _requirementsController.dispose();
-    _salaryController.dispose();
-    _locationController.dispose();
-    super.dispose();
-  }
 }
 
 // =======================================================
@@ -1136,27 +1379,51 @@ class _TimeSelector extends StatelessWidget {
         '${time.hour.toString().padLeft(2, '0')}:'
         '${time.minute.toString().padLeft(2, '0')}';
 
-    return OutlinedButton(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-      ),
-      child: Column(
-        children: [
-          Text(
-            title,
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+    return Material(
+      color: const Color(0xFFF8FAFC),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
-          const SizedBox(height: 3),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          child: Column(
             children: [
-              const Icon(Icons.access_time_rounded, size: 17),
-              const SizedBox(width: 5),
-              Text(text, style: const TextStyle(fontWeight: FontWeight.w800)),
+              Text(
+                title,
+                style: const TextStyle(
+                  color: Color(0xFF64748B),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.access_time_rounded,
+                    size: 16.5,
+                    color: Color(0xFF2563EB),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    text,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

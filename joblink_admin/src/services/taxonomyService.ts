@@ -3,7 +3,6 @@ import api from './api';
 export interface TaxonomyItem {
   id: string;
   name: string;
-  description?: string | null;
   isActive?: boolean;
   jobCount?: number;
   workerCount?: number;
@@ -32,11 +31,15 @@ function extractList(raw: unknown): TaxonomyItem[] {
     return {
       id: String(item.id ?? ''),
       name: String(item.name ?? ''),
-      description: item.description ? String(item.description) : null,
       isActive: item.isActive !== false,
-      jobCount: Number(item.jobCount ?? count.jobs ?? 0),
+      jobCount: Number(item.jobCount ?? count.jobs ?? count.jobSkills ?? 0),
       workerCount: Number(
-        item.workerCount ?? count.workerProfiles ?? count.workers ?? 0,
+        item.workerCount ??
+          count.workerCategories ??
+          count.workerSkills ??
+          count.workerProfiles ??
+          count.workers ??
+          0,
       ),
       createdAt: item.createdAt ? String(item.createdAt) : undefined,
     };
@@ -55,14 +58,14 @@ export const taxonomyService = {
     }
   },
 
-  createCategory: async (payload: { name: string; description?: string }) => {
+  createCategory: async (payload: { name: string }) => {
     const response = await api.post('/admin/categories', payload);
     return response.data;
   },
 
   updateCategory: async (
     id: string,
-    payload: { name?: string; description?: string; isActive?: boolean },
+    payload: { name?: string; isActive?: boolean },
   ) => {
     const response = await api.patch(`/admin/categories/${id}`, payload);
     return response.data;
@@ -84,14 +87,14 @@ export const taxonomyService = {
     }
   },
 
-  createSkill: async (payload: { name: string; description?: string }) => {
+  createSkill: async (payload: { name: string }) => {
     const response = await api.post('/admin/skills', payload);
     return response.data;
   },
 
   updateSkill: async (
     id: string,
-    payload: { name?: string; description?: string; isActive?: boolean },
+    payload: { name?: string; isActive?: boolean },
   ) => {
     const response = await api.patch(`/admin/skills/${id}`, payload);
     return response.data;
