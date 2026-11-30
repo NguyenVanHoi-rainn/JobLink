@@ -23,6 +23,9 @@ class WorkerMessagesScreen extends StatefulWidget {
 }
 
 class _WorkerMessagesScreenState extends State<WorkerMessagesScreen> {
+  static const Color _primary = Color(0xFF2563EB);
+  static const Color _bg = Color(0xFFF5F7FB);
+
   final ChatService _chatService = ChatService();
   final TextEditingController _searchController = TextEditingController();
   final Map<String, GlobalKey> _itemKeys = {};
@@ -116,7 +119,7 @@ class _WorkerMessagesScreenState extends State<WorkerMessagesScreen> {
   bool _isHidden(String id) => _prefs.hiddenIds.contains(id);
 
   // =====================================================
-  // PHONE SEARCH LOGIC (ZALO-STYLE)
+  // PHONE SEARCH LOGIC
   // =====================================================
 
   bool _isValidPhoneQuery(String input) {
@@ -280,7 +283,7 @@ class _WorkerMessagesScreenState extends State<WorkerMessagesScreen> {
       ) async {
     HapticFeedback.mediumImpact();
 
-    double anchorTop = 180;
+    double anchorTop = 160;
     final key = _itemKeys[conversation.id];
     final box = key?.currentContext?.findRenderObject() as RenderBox?;
     if (box != null && box.hasSize) {
@@ -510,258 +513,34 @@ class _WorkerMessagesScreenState extends State<WorkerMessagesScreen> {
     final unreadTotal = _totalUnreadCount;
 
     return ColoredBox(
-      color: const Color(0xFFF8FAFC),
+      color: _bg,
       child: SafeArea(
+        bottom: false,
         child: Column(
           children: [
+            _buildCompactHeader(visibleList, unreadTotal),
             Expanded(
               child: RefreshIndicator(
-                color: const Color(0xFF2563EB),
+                color: _primary,
                 onRefresh: _load,
                 child: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 16, 4),
-                      sliver: SliverToBoxAdapter(
-                        child: _multiSelectMode
-                            ? Row(
-                          children: [
-                            IconButton(
-                              onPressed: () {
-                                setState(() {
-                                  _multiSelectMode = false;
-                                  _selectedIds.clear();
-                                });
-                              },
-                              icon: const Icon(Icons.close_rounded),
-                            ),
-                            Expanded(
-                              child: Text(
-                                'Đã chọn ${_selectedIds.length}',
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                setState(() {
-                                  if (_selectedIds.length ==
-                                      visibleList.length) {
-                                    _selectedIds.clear();
-                                  } else {
-                                    _selectedIds
-                                      ..clear()
-                                      ..addAll(
-                                        visibleList.map((e) => e.id),
-                                      );
-                                  }
-                                });
-                              },
-                              child: Text(
-                                _selectedIds.length == visibleList.length
-                                    ? 'Bỏ chọn'
-                                    : 'Chọn tất cả',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                            : Row(
-                          children: [
-                            const Text(
-                              'Tin nhắn',
-                              style: TextStyle(
-                                fontSize: 27,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF0F172A),
-                                letterSpacing: -0.5,
-                              ),
-                            ),
-                            if (unreadTotal > 0) ...[
-                              const SizedBox(width: 10),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFDBEAFE),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  '$unreadTotal mới',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF1D4ED8),
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const Spacer(),
-                            Material(
-                              color: Colors.white,
-                              shape: const CircleBorder(),
-                              child: InkWell(
-                                customBorder: const CircleBorder(),
-                                onTap: _load,
-                                child: Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: const Color(0xFFE2E8F0),
-                                    ),
-                                  ),
-                                  child: const Icon(
-                                    Icons.refresh_rounded,
-                                    size: 20,
-                                    color: Color(0xFF334155),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                    if (_searchingPhone ||
+                        _phoneMatchedUser != null ||
+                        _phoneSearchMessage != null)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                        sliver: SliverToBoxAdapter(
+                          child: _PhoneSearchResultBanner(
+                            searching: _searchingPhone,
+                            openingChat: _openingDirectChat,
+                            matchedUser: _phoneMatchedUser,
+                            statusMessage: _phoneSearchMessage,
+                            onTapUser: _startChatWithPhoneUser,
+                          ),
                         ),
                       ),
-                    ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-                      sliver: SliverToBoxAdapter(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Tìm tên, công việc hoặc nhập SĐT để nhắn tin nhanh',
-                              style: TextStyle(
-                                color: Colors.grey.shade600,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Container(
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: const Color(0xFFE2E8F0),
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: const Color(0xFF0F172A)
-                                        .withValues(alpha: 0.04),
-                                    blurRadius: 12,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: TextField(
-                                controller: _searchController,
-                                onChanged: _onSearchQueryChanged,
-                                textInputAction: TextInputAction.search,
-                                decoration: InputDecoration(
-                                  hintText:
-                                  'Tìm nhà tuyển dụng, công việc, SĐT...',
-                                  hintStyle: TextStyle(
-                                    color: Colors.grey.shade400,
-                                    fontSize: 13.5,
-                                  ),
-                                  prefixIcon: const Icon(
-                                    Icons.search_rounded,
-                                    size: 21,
-                                    color: Color(0xFF64748B),
-                                  ),
-                                  suffixIcon: _searchController.text.isEmpty
-                                      ? null
-                                      : IconButton(
-                                    onPressed: () {
-                                      _searchController.clear();
-                                      _onSearchQueryChanged('');
-                                    },
-                                    icon: const Icon(
-                                      Icons.close_rounded,
-                                      size: 18,
-                                      color: Color(0xFF64748B),
-                                    ),
-                                  ),
-                                  border: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    vertical: 13,
-                                    horizontal: 14,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            _PhoneSearchResultBanner(
-                              searching: _searchingPhone,
-                              openingChat: _openingDirectChat,
-                              matchedUser: _phoneMatchedUser,
-                              statusMessage: _phoneSearchMessage,
-                              onTapUser: _startChatWithPhoneUser,
-                            ),
-                            const SizedBox(height: 12),
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  _FilterPill(
-                                    label: 'Tất cả',
-                                    selected:
-                                    _activeTab == _MessageFilterTab.all,
-                                    onTap: () => setState(
-                                          () => _activeTab = _MessageFilterTab.all,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _FilterPill(
-                                    label: unreadTotal > 0
-                                        ? 'Chưa đọc ($unreadTotal)'
-                                        : 'Chưa đọc',
-                                    selected:
-                                    _activeTab == _MessageFilterTab.unread,
-                                    onTap: () => setState(
-                                          () =>
-                                      _activeTab = _MessageFilterTab.unread,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _FilterPill(
-                                    label: 'Đã ghim',
-                                    selected:
-                                    _activeTab == _MessageFilterTab.pinned,
-                                    onTap: () => setState(
-                                          () =>
-                                      _activeTab = _MessageFilterTab.pinned,
-                                    ),
-                                  ),
-                                  if (_hiddenCount > 0 ||
-                                      _activeTab ==
-                                          _MessageFilterTab.hidden) ...[
-                                    const SizedBox(width: 8),
-                                    _FilterPill(
-                                      label: 'Đã ẩn ($_hiddenCount)',
-                                      selected: _activeTab ==
-                                          _MessageFilterTab.hidden,
-                                      onTap: () => setState(
-                                            () => _activeTab =
-                                            _MessageFilterTab.hidden,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                     if (_loading)
                       const SliverFillRemaining(
                         hasScrollBody: false,
@@ -782,14 +561,15 @@ class _WorkerMessagesScreenState extends State<WorkerMessagesScreen> {
                         SliverFillRemaining(
                           hasScrollBody: false,
                           child: _EmptyMessages(
-                            isFiltered: _searchController.text.trim().isNotEmpty ||
+                            isFiltered:
+                            _searchController.text.trim().isNotEmpty ||
                                 _activeTab != _MessageFilterTab.all,
                             subtitle: _emptySubtitleForState(),
                           ),
                         )
                       else
                         SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                           sliver: SliverList.separated(
                             itemCount: visibleList.length,
                             separatorBuilder: (_, _) =>
@@ -899,6 +679,157 @@ class _WorkerMessagesScreenState extends State<WorkerMessagesScreen> {
     );
   }
 
+  Widget _buildCompactHeader(
+      List<ChatConversation> visibleList,
+      int unreadTotal,
+      ) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          bottom: BorderSide(color: Color(0xFFE8EDF4)),
+        ),
+      ),
+      child: Column(
+        children: [
+          if (_multiSelectMode)
+            SizedBox(
+              height: 44,
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _multiSelectMode = false;
+                        _selectedIds.clear();
+                      });
+                    },
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Đã chọn ${_selectedIds.length}',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        if (_selectedIds.length == visibleList.length) {
+                          _selectedIds.clear();
+                        } else {
+                          _selectedIds
+                            ..clear()
+                            ..addAll(visibleList.map((e) => e.id));
+                        }
+                      });
+                    },
+                    child: Text(
+                      _selectedIds.length == visibleList.length
+                          ? 'Bỏ chọn'
+                          : 'Chọn tất cả',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: TextField(
+                controller: _searchController,
+                onChanged: _onSearchQueryChanged,
+                textInputAction: TextInputAction.search,
+                style: const TextStyle(fontSize: 13.5),
+                decoration: InputDecoration(
+                  hintText: 'Tìm nhà tuyển dụng, công việc, SĐT...',
+                  hintStyle: TextStyle(
+                    color: Colors.grey.shade500,
+                    fontSize: 13.5,
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.search_rounded,
+                    size: 20,
+                    color: Color(0xFF64748B),
+                  ),
+                  suffixIcon: _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                    onPressed: () {
+                      _searchController.clear();
+                      _onSearchQueryChanged('');
+                    },
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(
+                    vertical: 11,
+                    horizontal: 12,
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _FilterPill(
+                    label: 'Tất cả',
+                    selected: _activeTab == _MessageFilterTab.all,
+                    onTap: () =>
+                        setState(() => _activeTab = _MessageFilterTab.all),
+                  ),
+                  const SizedBox(width: 8),
+                  _FilterPill(
+                    label:
+                    unreadTotal > 0 ? 'Chưa đọc ($unreadTotal)' : 'Chưa đọc',
+                    selected: _activeTab == _MessageFilterTab.unread,
+                    onTap: () =>
+                        setState(() => _activeTab = _MessageFilterTab.unread),
+                  ),
+                  const SizedBox(width: 8),
+                  _FilterPill(
+                    label: 'Đã ghim',
+                    selected: _activeTab == _MessageFilterTab.pinned,
+                    onTap: () =>
+                        setState(() => _activeTab = _MessageFilterTab.pinned),
+                  ),
+                  if (_hiddenCount > 0 ||
+                      _activeTab == _MessageFilterTab.hidden) ...[
+                    const SizedBox(width: 8),
+                    _FilterPill(
+                      label: 'Đã ẩn ($_hiddenCount)',
+                      selected: _activeTab == _MessageFilterTab.hidden,
+                      onTap: () =>
+                          setState(() => _activeTab = _MessageFilterTab.hidden),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   String _emptySubtitleForState() {
     if (_searchController.text.trim().isNotEmpty) {
       return 'Không tìm thấy cuộc trò chuyện nào khớp với từ khóa của bạn.';
@@ -911,13 +842,117 @@ class _WorkerMessagesScreenState extends State<WorkerMessagesScreen> {
       case _MessageFilterTab.hidden:
         return 'Chưa có cuộc trò chuyện nào bị ẩn.';
       case _MessageFilterTab.all:
-        return 'Các cuộc trò chuyện với nhà tuyển dụng sẽ xuất hiện tại đây.';
+        return 'Các cuộc trò chuyện với nhà tuyển dụng và nhóm công việc sẽ xuất hiện tại đây.';
     }
   }
 }
 
 // =======================================================
-// PHONE SEARCH RESULT CARD (ZALO-STYLE)
+// DEFAULT GROUP AVATAR & CONVERSATION AVATAR
+// =======================================================
+
+class _ConversationAvatar extends StatelessWidget {
+  const _ConversationAvatar({
+    required this.conversation,
+    required this.avatarUrl,
+    this.radius = 26,
+  });
+
+  final ChatConversation conversation;
+  final String? avatarUrl;
+  final double radius;
+
+  bool get _isGroup => conversation.type != 'PRIVATE';
+
+  @override
+  Widget build(BuildContext context) {
+    final size = radius * 2;
+    final hasCustomImage = avatarUrl != null && avatarUrl!.trim().isNotEmpty;
+
+    if (!_isGroup) {
+      return AppAvatar(
+        imageUrl: avatarUrl,
+        name: conversation.displayName,
+        radius: radius,
+      );
+    }
+
+    final (List<Color> colors, Color iconColor, IconData icon) =
+    switch (conversation.type) {
+      'APPLICANT_GROUP' => (
+      const [Color(0xFFE0E7FF), Color(0xFFDBEAFE)],
+      const Color(0xFF1D4ED8),
+      Icons.groups_rounded,
+      ),
+      'SELECTED_GROUP' => (
+      const [Color(0xFFD1FAE5), Color(0xFFCCFBF1)],
+      const Color(0xFF0F766E),
+      Icons.diversity_3_rounded,
+      ),
+      _ => (
+      const [Color(0xFFDBEAFE), Color(0xFFE0F2FE)],
+      const Color(0xFF2563EB),
+      Icons.forum_rounded,
+      ),
+    };
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        if (hasCustomImage)
+          AppAvatar(
+            imageUrl: avatarUrl,
+            name: conversation.displayName,
+            radius: radius,
+            fallbackIcon: icon,
+          )
+        else
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: colors,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(radius * 0.65),
+              border: Border.all(
+                color: iconColor.withValues(alpha: 0.16),
+                width: 1.2,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              icon,
+              size: radius * 1.05,
+              color: iconColor,
+            ),
+          ),
+        Positioned(
+          right: -2,
+          bottom: -2,
+          child: Container(
+            padding: const EdgeInsets.all(3.5),
+            decoration: BoxDecoration(
+              color: iconColor,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 1.6),
+            ),
+            child: const Icon(
+              Icons.groups_2_rounded,
+              size: 9.5,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// =======================================================
+// PHONE SEARCH RESULT CARD
 // =======================================================
 
 class _PhoneSearchResultBanner extends StatelessWidget {
@@ -939,7 +974,6 @@ class _PhoneSearchResultBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     if (searching) {
       return Container(
-        margin: const EdgeInsets.only(top: 10),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: Colors.white,
@@ -966,7 +1000,6 @@ class _PhoneSearchResultBanner extends StatelessWidget {
     if (matchedUser != null) {
       final user = matchedUser!;
       return Container(
-        margin: const EdgeInsets.only(top: 10),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             colors: [Color(0xFFEFF6FF), Color(0xFFF8FAFC)],
@@ -1047,7 +1080,7 @@ class _PhoneSearchResultBanner extends StatelessWidget {
 
     if (statusMessage != null) {
       return Padding(
-        padding: const EdgeInsets.only(top: 8, left: 4),
+        padding: const EdgeInsets.only(left: 4, top: 2),
         child: Row(
           children: [
             Icon(
@@ -1156,9 +1189,9 @@ class _ZaloContextOverlay extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          AppAvatar(
-                            imageUrl: avatarUrl,
-                            name: conversation.displayName,
+                          _ConversationAvatar(
+                            conversation: conversation,
+                            avatarUrl: avatarUrl,
                             radius: 25,
                           ),
                           const SizedBox(width: 12),
@@ -1371,25 +1404,29 @@ class _ConversationCard extends StatelessWidget {
       }
     }
 
-    final isGroup = conversation.type != 'PRIVATE';
+    final (Color badgeBg, Color badgeFg) = switch (conversation.type) {
+      'APPLICANT_GROUP' => (const Color(0xFFEEF2FF), const Color(0xFF4338CA)),
+      'SELECTED_GROUP' => (const Color(0xFFECFDF5), const Color(0xFF047857)),
+      _ => (const Color(0xFFEFF6FF), const Color(0xFF1D4ED8)),
+    };
 
     return Material(
       color: isPinned ? const Color(0xFFF0F7FF) : Colors.white,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: isSelected
                   ? const Color(0xFF2563EB)
                   : (isPinned
                   ? const Color(0xFFBFDBFE)
-                  : const Color(0xFFF1F5F9)),
+                  : const Color(0xFFE8EDF4)),
             ),
             boxShadow: [
               BoxShadow(
@@ -1412,36 +1449,12 @@ class _ConversationCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
               ],
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  AppAvatar(
-                    imageUrl: avatarUrl,
-                    name: conversation.displayName,
-                    radius: 26,
-                    fallbackIcon: _iconForType(conversation.type),
-                  ),
-                  if (isGroup)
-                    Positioned(
-                      right: -2,
-                      bottom: -2,
-                      child: Container(
-                        padding: const EdgeInsets.all(3.5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2563EB),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                        ),
-                        child: Icon(
-                          _iconForType(conversation.type),
-                          size: 10,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                ],
+              _ConversationAvatar(
+                conversation: conversation,
+                avatarUrl: avatarUrl,
+                radius: 26,
               ),
-              const SizedBox(width: 13),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1496,19 +1509,53 @@ class _ConversationCard extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      preview,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: unreadCount > 0
-                            ? const Color(0xFF0F172A)
-                            : Colors.grey.shade600,
-                        fontWeight: unreadCount > 0
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        fontSize: 13,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            preview,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: unreadCount > 0
+                                  ? const Color(0xFF0F172A)
+                                  : Colors.grey.shade600,
+                              fontWeight: unreadCount > 0
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        if (unreadCount > 0) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            constraints: const BoxConstraints(
+                              minWidth: 20,
+                              minHeight: 20,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isMuted
+                                  ? Colors.grey.shade400
+                                  : const Color(0xFF2563EB),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              unreadCount > 99 ? '99+' : unreadCount.toString(),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 6),
                     Container(
@@ -1517,8 +1564,8 @@ class _ConversationCard extends StatelessWidget {
                         vertical: 2.5,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
-                        borderRadius: BorderRadius.circular(8),
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(7),
                       ),
                       child: Text(
                         conversation.jobTitle != null &&
@@ -1527,8 +1574,8 @@ class _ConversationCard extends StatelessWidget {
                             : conversation.typeText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF1D4ED8),
+                        style: TextStyle(
+                          color: badgeFg,
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1537,54 +1584,11 @@ class _ConversationCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              if (unreadCount > 0)
-                Container(
-                  constraints: const BoxConstraints(
-                    minWidth: 22,
-                    minHeight: 22,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isMuted
-                        ? Colors.grey.shade400
-                        : const Color(0xFF2563EB),
-                    borderRadius: const BorderRadius.all(Radius.circular(20)),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    unreadCount > 99 ? '99+' : unreadCount.toString(),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                )
-              else
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: Colors.grey.shade400,
-                ),
             ],
           ),
         ),
       ),
     );
-  }
-
-  IconData _iconForType(String type) {
-    switch (type) {
-      case 'APPLICANT_GROUP':
-        return Icons.groups_rounded;
-      case 'SELECTED_GROUP':
-        return Icons.group_work_rounded;
-      default:
-        return Icons.person_rounded;
-    }
   }
 }
 
@@ -1605,24 +1609,15 @@ class _FilterPill extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7.5),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFF2563EB) : Colors.white,
+          color: selected ? const Color(0xFF2563EB) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: selected
                 ? const Color(0xFF2563EB)
                 : const Color(0xFFE2E8F0),
           ),
-          boxShadow: selected
-              ? [
-            BoxShadow(
-              color: const Color(0xFF2563EB).withValues(alpha: 0.22),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
-            ),
-          ]
-              : null,
         ),
         child: Text(
           label,
@@ -1680,7 +1675,8 @@ class _BulkActionItem extends StatelessWidget {
 class _EmptyMessages extends StatelessWidget {
   const _EmptyMessages({
     this.isFiltered = false,
-    this.subtitle = 'Các cuộc trò chuyện với nhà tuyển dụng sẽ xuất hiện tại đây.',
+    this.subtitle =
+    'Các cuộc trò chuyện với nhà tuyển dụng sẽ xuất hiện tại đây.',
   });
 
   final bool isFiltered;
@@ -1695,8 +1691,8 @@ class _EmptyMessages extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 84,
-              height: 84,
+              width: 80,
+              height: 80,
               decoration: BoxDecoration(
                 color: const Color(0xFF2563EB).withValues(alpha: 0.08),
                 shape: BoxShape.circle,
@@ -1705,7 +1701,7 @@ class _EmptyMessages extends StatelessWidget {
                 isFiltered
                     ? Icons.search_off_rounded
                     : Icons.chat_bubble_outline_rounded,
-                size: 38,
+                size: 36,
                 color: const Color(0xFF2563EB),
               ),
             ),
@@ -1713,7 +1709,7 @@ class _EmptyMessages extends StatelessWidget {
             Text(
               isFiltered ? 'Không có kết quả phù hợp' : 'Chưa có tin nhắn',
               style: const TextStyle(
-                fontSize: 17.5,
+                fontSize: 17,
                 fontWeight: FontWeight.w700,
                 color: Color(0xFF0F172A),
               ),

@@ -275,6 +275,207 @@ export class ChatService {
     };
   }
 
+  /**
+   * Đảm bảo giữa 2 người dùng chỉ tồn tại duy nhất 1 cuộc trò chuyện PRIVATE.
+   * Nếu trước đó đã có nhiều phòng PRIVATE trùng nhau (do tách theo từng jobId),
+   * toàn bộ tin nhắn và trạng thái thành viên sẽ được gộp về phòng có hoạt động gần nhất.
+   */
+  private async findOrCreateMergedPrivateConversation(
+    userAId: string,
+    userBId: string,
+    options?: {
+      createdBy?: string;
+      applicationId?: string;
+      jobId?: string;
+      jobTitle?: string;
+      unhideForUserId?: string;
+      announceNewContext?: boolean;
+    },
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const candidates = await tx.conversation.findMany({
+        where: {
+          type: 'PRIVATE',
+          AND: [
+            { members: { some: { userId: userAId } } },
+            { members: { some: { userId: userBId } } },
+          ],
+        },
+        include: {
+          members: true,
+          messages: {
+            orderBy: { sentAt: 'desc' },
+            take: 1,
+            select: { sentAt: true },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (candidates.length === 0) {
+        const created = await tx.conversation.create({
+          data: {
+            createdBy: options?.createdBy ?? userAId,
+            type: 'PRIVATE',
+            applicationId: options?.applicationId ?? null,
+            jobId: options?.jobId ?? null,
+            name: options?.jobTitle ?? null,
+          },
+        });
+
+        await tx.conversationMember.createMany({
+          data: [userAId, userBId].map((memberUserId) => ({
+            conversationId: created.id,
+            userId: memberUserId,
+            memberRole: 'MEMBER' as const,
+          })),
+          skipDuplicates: true,
+        });
+
+        return created;
+      }
+
+      const sorted = [...candidates].sort((a, b) => {
+        const aTime = (a.messages[0]?.sentAt ?? a.createdAt).getTime();
+        const bTime = (b.messages[0]?.sentAt ?? b.createdAt).getTime();
+        return bTime - aTime;
+      });
+
+      const primary = sorted[0];
+      const duplicates = sorted.slice(1);
+
+      for (const dup of duplicates) {
+        await tx.message.updateMany({
+          where: { conversationId: dup.id },
+          data: { conversationId: primary.id },
+        });
+
+        for (const memberUserId of [userAId, userBId]) {
+          const primaryMember = primary.members.find(
+            (m) => m.userId === memberUserId,
+          );
+          const dupMember = dup.members.find((m) => m.userId === memberUserId);
+
+          if (primaryMember && dupMember) {
+            const latestReadAt =
+              primaryMember.lastReadAt > dupMember.lastReadAt
+                ? primaryMember.lastReadAt
+                : dupMember.lastReadAt;
+
+            await tx.conversationMember.update({
+              where: {
+                conversationId_userId: {
+                  conversationId: primary.id,
+                  userId: memberUserId,
+                },
+              },
+              data: {
+                lastReadAt: latestReadAt,
+                isPinned: primaryMember.isPinned || dupMember.isPinned,
+                isMuted: primaryMember.isMuted && dupMember.isMuted,
+                isHidden: primaryMember.isHidden && dupMember.isHidden,
+                markedUnread:
+                  primaryMember.markedUnread || dupMember.markedUnread,
+                deletedAt:
+                  primaryMember.deletedAt && dupMember.deletedAt
+                    ? primaryMember.deletedAt > dupMember.deletedAt
+                      ? primaryMember.deletedAt
+                      : dupMember.deletedAt
+                    : null,
+              },
+            });
+          } else if (!primaryMember && dupMember) {
+            await tx.conversationMember.create({
+              data: {
+                conversationId: primary.id,
+                userId: memberUserId,
+                memberRole: dupMember.memberRole,
+                lastReadAt: dupMember.lastReadAt,
+                isPinned: dupMember.isPinned,
+                isMuted: dupMember.isMuted,
+                isHidden: dupMember.isHidden,
+                markedUnread: dupMember.markedUnread,
+                deletedAt: dupMember.deletedAt,
+              },
+            });
+          }
+        }
+
+        await tx.conversationMember.deleteMany({
+          where: { conversationId: dup.id },
+        });
+        await tx.conversation.delete({
+          where: { id: dup.id },
+        });
+      }
+
+      for (const memberUserId of [userAId, userBId]) {
+        const shouldUnhide = options?.unhideForUserId === memberUserId;
+        await tx.conversationMember.upsert({
+          where: {
+            conversationId_userId: {
+              conversationId: primary.id,
+              userId: memberUserId,
+            },
+          },
+          update: shouldUnhide
+            ? {
+                deletedAt: null,
+                isHidden: false,
+              }
+            : {},
+          create: {
+            conversationId: primary.id,
+            userId: memberUserId,
+            memberRole: 'MEMBER',
+          },
+        });
+      }
+
+      const fallbackJobSource =
+        sorted.find((c) => c.jobId != null) ?? primary;
+      const nextApplicationId =
+        options?.applicationId ??
+        primary.applicationId ??
+        fallbackJobSource.applicationId;
+      const nextJobId =
+        options?.jobId ?? primary.jobId ?? fallbackJobSource.jobId;
+      const nextName =
+        options?.jobTitle ?? primary.name ?? fallbackJobSource.name;
+
+      const contextChanged =
+        Boolean(options?.applicationId) &&
+        primary.applicationId !== options?.applicationId;
+
+      const updatedPrimary = await tx.conversation.update({
+        where: { id: primary.id },
+        data: {
+          applicationId: nextApplicationId,
+          jobId: nextJobId,
+          name: nextName,
+        },
+      });
+
+      if (
+        contextChanged &&
+        options?.announceNewContext &&
+        options?.jobTitle &&
+        options?.createdBy
+      ) {
+        await tx.message.create({
+          data: {
+            conversationId: primary.id,
+            senderId: options.createdBy,
+            messageType: 'TEXT',
+            content: `📋 Trao đổi về công việc: ${options.jobTitle}`,
+          },
+        });
+      }
+
+      return updatedPrimary;
+    });
+  }
+
   async createPrivateConversation(
     userId: string,
     dto: CreatePrivateConversationDto,
@@ -285,73 +486,14 @@ export class ChatService {
 
     await this.checkRecruitmentRelationship(userId, dto.targetUserId);
 
-    const myMemberships = await this.prisma.conversationMember.findMany({
-      where: {
-        userId,
+    return this.findOrCreateMergedPrivateConversation(
+      userId,
+      dto.targetUserId,
+      {
+        createdBy: userId,
+        unhideForUserId: userId,
       },
-      select: {
-        conversationId: true,
-      },
-    });
-
-    const myConversationIds = myMemberships.map((item) => item.conversationId);
-
-    if (myConversationIds.length > 0) {
-      const targetMemberships = await this.prisma.conversationMember.findMany({
-        where: {
-          userId: dto.targetUserId,
-          conversationId: {
-            in: myConversationIds,
-          },
-        },
-        select: {
-          conversationId: true,
-        },
-      });
-
-      const commonIds = targetMemberships.map((item) => item.conversationId);
-
-      if (commonIds.length > 0) {
-        const existing = await this.prisma.conversation.findFirst({
-          where: {
-            id: {
-              in: commonIds,
-            },
-            type: 'PRIVATE',
-          },
-        });
-
-        if (existing) {
-          return existing;
-        }
-      }
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      const conversation = await tx.conversation.create({
-        data: {
-          createdBy: userId,
-          type: 'PRIVATE',
-        },
-      });
-
-      await tx.conversationMember.createMany({
-        data: [
-          {
-            conversationId: conversation.id,
-            userId,
-            memberRole: 'MEMBER',
-          },
-          {
-            conversationId: conversation.id,
-            userId: dto.targetUserId,
-            memberRole: 'MEMBER',
-          },
-        ],
-      });
-
-      return conversation;
-    });
+    );
   }
 
   async createApplicationConversation(userId: string, applicationId: string) {
@@ -398,33 +540,18 @@ export class ChatService {
       throw new NotFoundException('Không tìm thấy đơn ứng tuyển');
     }
 
-    const otherUserId =
-      userId === workerUserId ? employerUserId : workerUserId;
-
-    const conversation = await this.prisma.$transaction(async (tx) => {
-      const existingOrCreated = await tx.conversation.upsert({
-        where: { applicationId },
-        update: {},
-        create: {
-          applicationId,
-          jobId: application.jobId,
-          createdBy: userId,
-          type: 'PRIVATE',
-          name: application.job.title,
-        },
-      });
-
-      await tx.conversationMember.createMany({
-        data: [userId, otherUserId].map((memberUserId) => ({
-          conversationId: existingOrCreated.id,
-          userId: memberUserId,
-          memberRole: 'MEMBER' as const,
-        })),
-        skipDuplicates: true,
-      });
-
-      return existingOrCreated;
-    });
+    const conversation = await this.findOrCreateMergedPrivateConversation(
+      workerUserId,
+      employerUserId,
+      {
+        createdBy: userId,
+        applicationId: application.id,
+        jobId: application.jobId,
+        jobTitle: application.job.title,
+        unhideForUserId: userId,
+        announceNewContext: true,
+      },
+    );
 
     return this.getConversationDetails(userId, conversation.id);
   }
@@ -516,7 +643,11 @@ export class ChatService {
       conversation.job?.employer?.address?.trim() ||
       null;
 
-    if (!defaultAppointmentLocation && conversation.type === 'PRIVATE' && otherMember) {
+    if (
+      !defaultAppointmentLocation &&
+      conversation.type === 'PRIVATE' &&
+      otherMember
+    ) {
       const employerUserId =
         otherMember.role === 'EMPLOYER' ? otherMember.userId : userId;
       const workerUserId =
@@ -752,6 +883,35 @@ export class ChatService {
   }
 
   async getMyConversations(userId: string) {
+    // Tự động dọn và gộp các phòng PRIVATE trùng cặp người dùng (nếu có từ dữ liệu cũ)
+    const privateConvs = await this.prisma.conversation.findMany({
+      where: {
+        type: 'PRIVATE',
+        members: { some: { userId } },
+      },
+      select: {
+        id: true,
+        members: { select: { userId: true } },
+      },
+    });
+
+    const otherUserCounts = new Map<string, number>();
+    for (const conv of privateConvs) {
+      const other = conv.members.find((m) => m.userId !== userId);
+      if (other) {
+        otherUserCounts.set(
+          other.userId,
+          (otherUserCounts.get(other.userId) ?? 0) + 1,
+        );
+      }
+    }
+
+    for (const [otherUserId, count] of otherUserCounts.entries()) {
+      if (count > 1) {
+        await this.findOrCreateMergedPrivateConversation(userId, otherUserId);
+      }
+    }
+
     const myActiveMemberships = await this.prisma.conversationMember.findMany({
       where: {
         userId,
@@ -2090,57 +2250,15 @@ export class ChatService {
       throw new NotFoundException('Không tìm thấy tài khoản người dùng hợp lệ');
     }
 
-    const existing = await this.prisma.conversation.findFirst({
-      where: {
-        type: 'PRIVATE',
-        AND: [
-          { members: { some: { userId } } },
-          { members: { some: { userId: dto.targetUserId } } },
-        ],
+    const conversation = await this.findOrCreateMergedPrivateConversation(
+      userId,
+      dto.targetUserId,
+      {
+        createdBy: userId,
+        unhideForUserId: userId,
       },
-    });
+    );
 
-    if (existing) {
-      await this.prisma.conversationMember.updateMany({
-        where: {
-          conversationId: existing.id,
-          userId,
-        },
-        data: {
-          deletedAt: null,
-          isHidden: false,
-        },
-      });
-
-      return this.getConversationDetails(userId, existing.id);
-    }
-
-    const created = await this.prisma.$transaction(async (tx) => {
-      const conversation = await tx.conversation.create({
-        data: {
-          createdBy: userId,
-          type: 'PRIVATE',
-        },
-      });
-
-      await tx.conversationMember.createMany({
-        data: [
-          {
-            conversationId: conversation.id,
-            userId,
-            memberRole: 'MEMBER',
-          },
-          {
-            conversationId: conversation.id,
-            userId: dto.targetUserId,
-            memberRole: 'MEMBER',
-          },
-        ],
-      });
-
-      return conversation;
-    });
-
-    return this.getConversationDetails(userId, created.id);
+    return this.getConversationDetails(userId, conversation.id);
   }
 }
