@@ -1,18 +1,27 @@
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { UpdateEmployerProfileDto } from './dto/update-employer-profile.dto.js';
 import { SubmitVerificationDto } from './dto/submit-verification.dto.js';
 import { LookupTaxCodeDto } from './dto/lookup-tax-code.dto.js';
 import { TaxRegistryAdapter } from './tax-registry.adapter.js';
 import { IdentityVerificationAdapter } from './identity-verification.adapter.js';
 import { VerifyPhoneOtpDto } from './dto/verify-phone-otp.dto.js';
+import { SearchAvailableWorkersDto } from './dto/search-available-workers.dto.js';
+import { InviteWorkerDto } from './dto/invite-worker.dto.js';
+import { ListEmployersDto } from './dto/list-employers.dto.js';
+import { CreateEmployerReviewDto } from './dto/create-employer-review.dto.js';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
 
 @Injectable()
 export class EmployersService {
@@ -20,14 +29,493 @@ export class EmployersService {
     private readonly prisma: PrismaService,
     private readonly taxRegistryAdapter: TaxRegistryAdapter,
     private readonly identityVerificationAdapter: IdentityVerificationAdapter,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
   ) {}
+
+  private async safeNotify(data: {
+    userId: string;
+    title: string;
+    content: string;
+    type: string;
+    referenceType?: string;
+    referenceId?: string;
+  }) {
+    if (!this.notificationsService) {
+      return;
+    }
+    try {
+      await this.notificationsService.create(data);
+    } catch (error) {
+      console.error('Employer notification failed:', error);
+    }
+  }
+
+  private calculateDistanceKm(
+    lat1: number,
+    lon1: number,
+    lat2: number,
+    lon2: number,
+  ): number {
+    const earthRadiusKm = 6371;
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) *
+        Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) ** 2;
+
+    const km = earthRadiusKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(km * 10) / 10;
+  }
+
+  private buildRatingSummary(
+    reviews: Array<{ rating: number; tags: string[] }>,
+  ) {
+    const totalReviews = reviews.length;
+    const distribution: Record<1 | 2 | 3 | 4 | 5, number> = {
+      5: 0,
+      4: 0,
+      3: 0,
+      2: 0,
+      1: 0,
+    };
+    const tagCounts = new Map<string, number>();
+
+    let sum = 0;
+    for (const item of reviews) {
+      sum += item.rating;
+      const star = Math.min(5, Math.max(1, item.rating)) as 1 | 2 | 3 | 4 | 5;
+      distribution[star] += 1;
+      for (const tag of item.tags ?? []) {
+        const clean = tag.trim();
+        if (clean) {
+          tagCounts.set(clean, (tagCounts.get(clean) ?? 0) + 1);
+        }
+      }
+    }
+
+    const averageRating =
+      totalReviews > 0 ? Math.round((sum / totalReviews) * 10) / 10 : null;
+
+    const topTags = [...tagCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([tag, count]) => ({ tag, count }));
+
+    return {
+      averageRating,
+      totalReviews,
+      distribution,
+      topTags,
+    };
+  }
+
+  // =====================================================
+  // PUBLIC EMPLOYER DIRECTORY, DETAIL & REVIEWS
+  // =====================================================
+
+  async listEmployers(query: ListEmployersDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const search = query.q?.trim();
+    const industry = query.industry?.trim();
+    const verifiedOnly = query.verifiedOnly === 'true';
+
+    const employers = await this.prisma.employerProfile.findMany({
+      where: {
+        user: {
+          status: 'ACTIVE',
+        },
+        ...(verifiedOnly && {
+          verificationStatus: 'VERIFIED',
+        }),
+        ...(industry && {
+          industry: {
+            contains: industry,
+            mode: 'insensitive',
+          },
+        }),
+        ...(search && {
+          OR: [
+            { companyName: { contains: search, mode: 'insensitive' } },
+            { description: { contains: search, mode: 'insensitive' } },
+            { address: { contains: search, mode: 'insensitive' } },
+            { industry: { contains: search, mode: 'insensitive' } },
+          ],
+        }),
+      },
+      include: {
+        jobs: {
+          where: { status: 'PUBLISHED' },
+          select: {
+            id: true,
+            title: true,
+            salary: true,
+            salaryType: true,
+            location: true,
+            urgent: true,
+          },
+          orderBy: [{ urgent: 'desc' }, { createdAt: 'desc' }],
+          take: 3,
+        },
+        _count: {
+          select: {
+            jobs: {
+              where: { status: 'PUBLISHED' },
+            },
+          },
+        },
+        reviews: {
+          select: {
+            rating: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    const mapped = employers.map((emp) => {
+      const reviewCount = emp.reviews.length;
+      const averageRating =
+        reviewCount > 0
+          ? Math.round(
+              (emp.reviews.reduce((acc, r) => acc + r.rating, 0) /
+                reviewCount) *
+                10,
+            ) / 10
+          : null;
+
+      return {
+        id: emp.id,
+        userId: emp.userId,
+        employerType: emp.employerType,
+        companyName: emp.companyName,
+        description: emp.description,
+        address: emp.address,
+        logoUrl: emp.logoUrl,
+        avatarUrl: emp.avatarUrl,
+        industry: emp.industry,
+        companySize: emp.companySize,
+        website: emp.website,
+        verificationStatus: emp.verificationStatus,
+        responseRate: Number(emp.responseRate ?? 100),
+        avgResponseMinutes: emp.avgResponseMinutes,
+        activeJobsCount: emp._count.jobs,
+        featuredJobs: emp.jobs.map((job) => ({
+          ...job,
+          salary: job.salary === null ? null : Number(job.salary),
+        })),
+        averageRating,
+        reviewCount,
+        createdAt: emp.createdAt,
+      };
+    });
+
+    const sortBy = query.sort ?? 'rating';
+    mapped.sort((a, b) => {
+      if (sortBy === 'jobs') {
+        if (b.activeJobsCount !== a.activeJobsCount) {
+          return b.activeJobsCount - a.activeJobsCount;
+        }
+        return (b.averageRating ?? 0) - (a.averageRating ?? 0);
+      }
+      if (sortBy === 'newest') {
+        return b.createdAt.getTime() - a.createdAt.getTime();
+      }
+      // sortBy === 'rating'
+      const ratingA = a.averageRating ?? -1;
+      const ratingB = b.averageRating ?? -1;
+      if (ratingB !== ratingA) {
+        return ratingB - ratingA;
+      }
+      if (b.reviewCount !== a.reviewCount) {
+        return b.reviewCount - a.reviewCount;
+      }
+      return b.activeJobsCount - a.activeJobsCount;
+    });
+
+    const total = mapped.length;
+    const skip = (page - 1) * limit;
+    const items = mapped.slice(skip, skip + limit);
+
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async getPublicEmployerDetail(employerId: string) {
+    const employer = await this.prisma.employerProfile.findUnique({
+      where: { id: employerId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            status: true,
+            createdAt: true,
+          },
+        },
+        jobs: {
+          where: { status: 'PUBLISHED' },
+          include: {
+            category: true,
+            jobSkills: {
+              include: {
+                skill: true,
+              },
+            },
+            _count: {
+              select: {
+                applications: true,
+              },
+            },
+          },
+          orderBy: [{ urgent: 'desc' }, { createdAt: 'desc' }],
+        },
+        reviews: {
+          include: {
+            worker: {
+              select: {
+                id: true,
+                fullName: true,
+                avatarUrl: true,
+              },
+            },
+          },
+          orderBy: {
+            updatedAt: 'desc',
+          },
+        },
+      },
+    });
+
+    if (!employer || employer.user.status !== 'ACTIVE') {
+      throw new NotFoundException('Không tìm thấy nhà tuyển dụng');
+    }
+
+    const ratingSummary = this.buildRatingSummary(employer.reviews);
+
+    return {
+      id: employer.id,
+      userId: employer.userId,
+      employerType: employer.employerType,
+      companyName: employer.companyName,
+      contactName: employer.contactName,
+      description: employer.description,
+      address: employer.address,
+      logoUrl: employer.logoUrl,
+      avatarUrl: employer.avatarUrl,
+      industry: employer.industry,
+      companySize: employer.companySize,
+      website: employer.website,
+      verificationStatus: employer.verificationStatus,
+      phoneVerified: Boolean(employer.phoneVerifiedAt),
+      identityVerified: Boolean(employer.identityVerifiedAt),
+      taxVerified: Boolean(employer.taxVerifiedAt),
+      responseRate: Number(employer.responseRate ?? 100),
+      avgResponseMinutes: employer.avgResponseMinutes,
+      joinedAt: employer.user.createdAt,
+      activeJobsCount: employer.jobs.length,
+      jobs: employer.jobs.map((job) => ({
+        ...job,
+        salary: job.salary === null ? null : Number(job.salary),
+        latitude: job.latitude === null ? null : Number(job.latitude),
+        longitude: job.longitude === null ? null : Number(job.longitude),
+      })),
+      ratingSummary,
+      reviews: employer.reviews.map((r) => ({
+        id: r.id,
+        rating: r.rating,
+        comment: r.comment,
+        tags: r.tags,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+        reviewer: {
+          workerId: r.worker.id,
+          fullName: r.worker.fullName || 'Ứng viên JobLink',
+          avatarUrl: r.worker.avatarUrl,
+        },
+      })),
+    };
+  }
+
+  private async checkWorkerEmployerInteraction(
+    workerId: string,
+    workerUserId: string,
+    employerId: string,
+    employerUserId: string,
+  ) {
+    const application = await this.prisma.application.findFirst({
+      where: {
+        workerId,
+        job: {
+          employerId,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (application) {
+      return true;
+    }
+
+    const sharedConversation = await this.prisma.conversation.findFirst({
+      where: {
+        AND: [
+          { members: { some: { userId: workerUserId } } },
+          { members: { some: { userId: employerUserId } } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    return Boolean(sharedConversation);
+  }
+
+  async getMyReviewEligibility(workerUserId: string, employerId: string) {
+    const [worker, employer] = await Promise.all([
+      this.prisma.workerProfile.findUnique({
+        where: { userId: workerUserId },
+      }),
+      this.prisma.employerProfile.findUnique({
+        where: { id: employerId },
+      }),
+    ]);
+
+    if (!worker) {
+      throw new NotFoundException('Không tìm thấy hồ sơ ứng viên');
+    }
+
+    if (!employer) {
+      throw new NotFoundException('Không tìm thấy nhà tuyển dụng');
+    }
+
+    const [hasInteracted, myReview] = await Promise.all([
+      this.checkWorkerEmployerInteraction(
+        worker.id,
+        workerUserId,
+        employer.id,
+        employer.userId,
+      ),
+      this.prisma.employerReview.findUnique({
+        where: {
+          employerId_workerId: {
+            employerId: employer.id,
+            workerId: worker.id,
+          },
+        },
+      }),
+    ]);
+
+    return {
+      canReview: hasInteracted,
+      reason: hasInteracted
+        ? null
+        : 'Bạn cần ứng tuyển hoặc trao đổi với nhà tuyển dụng này trước khi gửi đánh giá',
+      myReview,
+    };
+  }
+
+  async submitEmployerReview(
+    workerUserId: string,
+    employerId: string,
+    dto: CreateEmployerReviewDto,
+  ) {
+    const [worker, employer] = await Promise.all([
+      this.prisma.workerProfile.findUnique({
+        where: { userId: workerUserId },
+      }),
+      this.prisma.employerProfile.findUnique({
+        where: { id: employerId },
+      }),
+    ]);
+
+    if (!worker) {
+      throw new NotFoundException('Không tìm thấy hồ sơ ứng viên');
+    }
+
+    if (!employer) {
+      throw new NotFoundException('Không tìm thấy nhà tuyển dụng');
+    }
+
+    const hasInteracted = await this.checkWorkerEmployerInteraction(
+      worker.id,
+      workerUserId,
+      employer.id,
+      employer.userId,
+    );
+
+    if (!hasInteracted) {
+      throw new ForbiddenException(
+        'Bạn cần ứng tuyển hoặc trao đổi với nhà tuyển dụng này trước khi gửi đánh giá',
+      );
+    }
+
+    const cleanTags = (dto.tags ?? [])
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0);
+
+    const review = await this.prisma.employerReview.upsert({
+      where: {
+        employerId_workerId: {
+          employerId: employer.id,
+          workerId: worker.id,
+        },
+      },
+      update: {
+        rating: dto.rating,
+        comment: dto.comment?.trim() || null,
+        tags: cleanTags,
+      },
+      create: {
+        employerId: employer.id,
+        workerId: worker.id,
+        rating: dto.rating,
+        comment: dto.comment?.trim() || null,
+        tags: cleanTags,
+      },
+    });
+
+    const allReviews = await this.prisma.employerReview.findMany({
+      where: { employerId: employer.id },
+      select: { rating: true, tags: true },
+    });
+
+    await this.safeNotify({
+      userId: employer.userId,
+      title: `Bạn nhận được đánh giá ${dto.rating}★ mới`,
+      content: `${worker.fullName || 'Một ứng viên'} vừa đánh giá trang tuyển dụng ${employer.companyName}.`,
+      type: 'EMPLOYER_REVIEW_RECEIVED',
+      referenceType: 'EMPLOYER_PROFILE',
+      referenceId: employer.id,
+    });
+
+    return {
+      review,
+      ratingSummary: this.buildRatingSummary(allReviews),
+    };
+  }
+
+  // =====================================================
+  // EMPLOYER SELF PROFILE
+  // =====================================================
 
   async getMyProfile(userId: string) {
     const employer = await this.prisma.employerProfile.findUnique({
       where: {
         userId,
       },
-
       include: {
         user: {
           select: {
@@ -47,6 +535,391 @@ export class EmployersService {
 
     return employer;
   }
+
+  // =====================================================
+  // FIND AVAILABLE WORKERS & 1-TAP INVITATION
+  // =====================================================
+
+  async findAvailableWorkers(
+    userId: string,
+    query: SearchAvailableWorkersDto,
+  ) {
+    const employer = await this.prisma.employerProfile.findUnique({
+      where: { userId },
+    });
+
+    if (!employer) {
+      throw new NotFoundException('Không tìm thấy hồ sơ Employer');
+    }
+
+    const now = new Date();
+    let referenceJob: {
+      id: string;
+      latitude: any;
+      longitude: any;
+      categoryId: string;
+      jobSkills: Array<{ skillId: string }>;
+    } | null = null;
+
+    if (query.jobId) {
+      const job = await this.prisma.job.findFirst({
+        where: {
+          id: query.jobId,
+          employerId: employer.id,
+        },
+        select: {
+          id: true,
+          latitude: true,
+          longitude: true,
+          categoryId: true,
+          jobSkills: {
+            select: { skillId: true },
+          },
+        },
+      });
+
+      if (!job) {
+        throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+      }
+
+      referenceJob = job;
+    }
+
+    const onlyAvailableNow = query.onlyAvailableNow === 'true';
+
+    const workers = await this.prisma.workerProfile.findMany({
+      where: {
+        user: {
+          status: 'ACTIVE',
+        },
+        ...(onlyAvailableNow && {
+          isAvailableNow: true,
+          OR: [{ availableUntil: null }, { availableUntil: { gt: now } }],
+        }),
+        ...(query.skillId && {
+          workerSkills: {
+            some: { skillId: query.skillId },
+          },
+        }),
+        ...(query.categoryId && {
+          workerCategories: {
+            some: { categoryId: query.categoryId },
+          },
+        }),
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+          },
+        },
+        workerSkills: {
+          include: {
+            skill: true,
+          },
+        },
+        workerCategories: {
+          include: {
+            category: true,
+          },
+        },
+        ...(referenceJob && {
+          applications: {
+            where: { jobId: referenceJob.id },
+            select: { id: true, status: true },
+          },
+          receivedInvitations: {
+            where: { jobId: referenceJob.id },
+            select: { id: true, status: true, expiresAt: true },
+          },
+        }),
+      },
+      take: 100,
+    });
+
+    const jobLat =
+      referenceJob?.latitude !== null && referenceJob?.latitude !== undefined
+        ? Number(referenceJob.latitude)
+        : null;
+    const jobLon =
+      referenceJob?.longitude !== null &&
+      referenceJob?.longitude !== undefined
+        ? Number(referenceJob.longitude)
+        : null;
+    const requiredSkillIds = new Set(
+      referenceJob?.jobSkills.map((js) => js.skillId) ?? [],
+    );
+
+    const formatted = workers
+      .map((w) => {
+        const isExpired =
+          Boolean(w.isAvailableNow) &&
+          w.availableUntil !== null &&
+          w.availableUntil.getTime() <= now.getTime();
+        const effectiveAvailableNow = Boolean(w.isAvailableNow) && !isExpired;
+
+        const wLat = w.latitude !== null ? Number(w.latitude) : null;
+        const wLon = w.longitude !== null ? Number(w.longitude) : null;
+
+        const distanceKm =
+          jobLat !== null &&
+          jobLon !== null &&
+          wLat !== null &&
+          wLon !== null
+            ? this.calculateDistanceKm(jobLat, jobLon, wLat, wLon)
+            : null;
+
+        const matchedSkillsCount =
+          requiredSkillIds.size > 0
+            ? w.workerSkills.filter((ws) => requiredSkillIds.has(ws.skillId))
+                .length
+            : 0;
+
+        const existingApp = (w as any).applications?.[0] ?? null;
+        const existingInv = (w as any).receivedInvitations?.[0] ?? null;
+        const effectiveInvitationStatus =
+          existingInv &&
+          existingInv.status === 'PENDING' &&
+          new Date(existingInv.expiresAt).getTime() <= now.getTime()
+            ? 'EXPIRED'
+            : (existingInv?.status ?? null);
+
+        return {
+          workerId: w.id,
+          userId: w.userId,
+          fullName: w.fullName || 'Ứng viên JobLink',
+          avatarUrl: w.avatarUrl ?? null,
+          bio: w.bio ?? null,
+          searchArea: w.searchArea ?? null,
+          distanceKm,
+          isAvailableNow: effectiveAvailableNow,
+          availableUntil: effectiveAvailableNow ? w.availableUntil : null,
+          reliabilityScore: Number(w.reliabilityScore ?? 100),
+          completedAppointments: w.completedAppointments ?? 0,
+          isPhoneVerified: Boolean(w.isPhoneVerified),
+          matchedSkillsCount,
+          skills: w.workerSkills.map((ws) => ({
+            id: ws.skill.id,
+            name: ws.skill.name,
+          })),
+          categories: w.workerCategories.map((wc) => ({
+            id: wc.category.id,
+            name: wc.category.name,
+          })),
+          applicationStatus: existingApp?.status ?? null,
+          invitationStatus: effectiveInvitationStatus,
+        };
+      })
+      .filter((item) => {
+        if (
+          query.maxDistanceKm !== undefined &&
+          item.distanceKm !== null &&
+          item.distanceKm > query.maxDistanceKm
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+    formatted.sort((a, b) => {
+      if (a.isAvailableNow !== b.isAvailableNow) {
+        return a.isAvailableNow ? -1 : 1;
+      }
+      if (a.matchedSkillsCount !== b.matchedSkillsCount) {
+        return b.matchedSkillsCount - a.matchedSkillsCount;
+      }
+      if (a.distanceKm !== null && b.distanceKm !== null) {
+        return a.distanceKm - b.distanceKm;
+      }
+      if (a.distanceKm !== null) return -1;
+      if (b.distanceKm !== null) return 1;
+      return b.reliabilityScore - a.reliabilityScore;
+    });
+
+    return formatted;
+  }
+
+  async inviteWorkerToJob(
+    userId: string,
+    jobId: string,
+    dto: InviteWorkerDto,
+  ) {
+    const employer = await this.prisma.employerProfile.findUnique({
+      where: { userId },
+    });
+
+    if (!employer) {
+      throw new NotFoundException('Không tìm thấy hồ sơ Employer');
+    }
+
+    const job = await this.prisma.job.findFirst({
+      where: {
+        id: jobId,
+        employerId: employer.id,
+      },
+    });
+
+    if (!job) {
+      throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+    }
+
+    if (job.status !== 'PUBLISHED') {
+      throw new BadRequestException(
+        'Chỉ có thể gửi lời mời cho tin tuyển dụng đang PUBLISHED',
+      );
+    }
+
+    const worker = await this.prisma.workerProfile.findUnique({
+      where: { id: dto.workerId },
+      include: {
+        user: { select: { status: true } },
+      },
+    });
+
+    if (!worker || worker.user.status !== 'ACTIVE') {
+      throw new NotFoundException('Không tìm thấy ứng viên hợp lệ');
+    }
+
+    const existingApplication = await this.prisma.application.findUnique({
+      where: {
+        jobId_workerId: {
+          jobId: job.id,
+          workerId: worker.id,
+        },
+      },
+    });
+
+    if (
+      existingApplication &&
+      existingApplication.status !== 'WITHDRAWN' &&
+      existingApplication.status !== 'REJECTED'
+    ) {
+      throw new BadRequestException(
+        'Ứng viên này đã ứng tuyển công việc này rồi',
+      );
+    }
+
+    const now = new Date();
+    const existingInvitation = await this.prisma.jobInvitation.findUnique({
+      where: {
+        jobId_workerId: {
+          jobId: job.id,
+          workerId: worker.id,
+        },
+      },
+    });
+
+    if (
+      existingInvitation &&
+      existingInvitation.status === 'PENDING' &&
+      existingInvitation.expiresAt.getTime() > now.getTime()
+    ) {
+      throw new BadRequestException(
+        'Bạn đã gửi lời mời cho ứng viên này và đang chờ phản hồi',
+      );
+    }
+
+    const hours = dto.expiresInHours ?? 24;
+    const expiresAt = new Date(now.getTime() + hours * 60 * 60 * 1000);
+    const customMessage =
+      dto.message?.trim() ||
+      `${employer.companyName} mời bạn nhận việc "${job.title}" tại ${job.location}.`;
+
+    const invitation = await this.prisma.jobInvitation.upsert({
+      where: {
+        jobId_workerId: {
+          jobId: job.id,
+          workerId: worker.id,
+        },
+      },
+      update: {
+        message: customMessage,
+        status: 'PENDING',
+        expiresAt,
+        respondedAt: null,
+      },
+      create: {
+        jobId: job.id,
+        employerId: employer.id,
+        workerId: worker.id,
+        message: customMessage,
+        status: 'PENDING',
+        expiresAt,
+      },
+    });
+
+    await this.safeNotify({
+      userId: worker.userId,
+      title: `Lời mời nhận việc từ ${employer.companyName} ⚡`,
+      content: customMessage,
+      type: 'JOB_INVITATION_RECEIVED',
+      referenceType: 'JOB_INVITATION',
+      referenceId: invitation.id,
+    });
+
+    return invitation;
+  }
+
+  async getJobInvitations(userId: string, jobId: string) {
+    const employer = await this.prisma.employerProfile.findUnique({
+      where: { userId },
+    });
+
+    if (!employer) {
+      throw new NotFoundException('Không tìm thấy hồ sơ Employer');
+    }
+
+    const job = await this.prisma.job.findFirst({
+      where: {
+        id: jobId,
+        employerId: employer.id,
+      },
+      select: { id: true },
+    });
+
+    if (!job) {
+      throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+    }
+
+    const now = new Date();
+    await this.prisma.jobInvitation.updateMany({
+      where: {
+        jobId: job.id,
+        status: 'PENDING',
+        expiresAt: { lte: now },
+      },
+      data: {
+        status: 'EXPIRED',
+      },
+    });
+
+    return this.prisma.jobInvitation.findMany({
+      where: {
+        jobId: job.id,
+      },
+      include: {
+        worker: {
+          select: {
+            id: true,
+            userId: true,
+            fullName: true,
+            avatarUrl: true,
+            reliabilityScore: true,
+            completedAppointments: true,
+            isAvailableNow: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+  }
+
+  // =====================================================
+  // UPDATE PROFILE & VERIFICATION (EXISTING)
+  // =====================================================
 
   async updateMyProfile(userId: string, dto: UpdateEmployerProfileDto) {
     const employer = await this.prisma.employerProfile.findUnique({
@@ -99,7 +972,7 @@ export class EmployersService {
         : employer.contactName;
     const displayName =
       employerType === 'INDIVIDUAL'
-        ? newContactName ?? newCompanyName
+        ? (newContactName ?? newCompanyName)
         : newCompanyName;
     const newTaxCode =
       dto.taxCode !== undefined
@@ -122,7 +995,6 @@ export class EmployersService {
       where: {
         id: employer.id,
       },
-
       data: {
         ...(dto.employerType !== undefined && {
           employerType: dto.employerType,
@@ -186,6 +1058,35 @@ export class EmployersService {
     return this.getMyProfile(userId);
   }
 
+  async updateAvatar(userId: string, avatarUrl: string) {
+    const employer = await this.prisma.employerProfile.findUnique({
+      where: {
+        userId,
+      },
+    });
+
+    if (!employer) {
+      throw new NotFoundException('Không tìm thấy hồ sơ Employer');
+    }
+
+    if (employer.avatarUrl?.startsWith('uploads/avatars/')) {
+      try {
+        await unlink(join(process.cwd(), employer.avatarUrl));
+      } catch {
+        // Bỏ qua nếu file không tồn tại
+      }
+    }
+
+    return this.prisma.employerProfile.update({
+      where: {
+        id: employer.id,
+      },
+      data: {
+        avatarUrl,
+      },
+    });
+  }
+
   private normalizeNullableText(value: string | null | undefined) {
     const normalized = value?.trim();
     return normalized ? normalized : null;
@@ -196,7 +1097,6 @@ export class EmployersService {
       where: {
         userId,
       },
-
       select: {
         id: true,
         companyName: true,
@@ -489,15 +1389,12 @@ export class EmployersService {
       where: {
         id: employer.id,
       },
-
       data: {
         taxCode: dto.taxCode,
         businessLicense,
-
         verificationStatus: 'PENDING',
         rejectionReason: null,
       },
-
       select: {
         id: true,
         companyName: true,
@@ -514,7 +1411,6 @@ export class EmployersService {
       where: {
         userId,
       },
-
       select: {
         businessLicense: true,
       },

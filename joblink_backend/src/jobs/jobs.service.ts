@@ -11,7 +11,6 @@ import { UpdateJobDto } from './dto/update-job.dto.js';
 import { UpdateEmployerProfileDto } from './dto/update-employer-profile.dto.js';
 
 import { JobSortDto, SearchJobsDto } from './dto/search-jobs.dto.js';
-import { ACTIVE_JOB_SLOTS_ENTITLEMENT } from '../service-commerce/service-commerce.constants.js';
 
 @Injectable()
 export class JobsService {
@@ -68,6 +67,38 @@ export class JobsService {
     return trimmed.length > 0 ? trimmed : null;
   }
 
+
+  private detectUnsafeJobContent(
+    ...fields: Array<string | null | undefined>
+  ): string | null {
+    const combined = fields
+      .filter((f): f is string => Boolean(f && f.trim()))
+      .join(' ')
+      .toLowerCase();
+
+    const blockedPatterns: Array<{ pattern: RegExp; label: string }> = [
+      {
+        pattern: /(đặt\s*cọc|nạp\s*tiền|chuyển\s*khoản\s*trước|thu\s*phí\s*hồ\s*sơ|đóng\s*phí)/i,
+        label: 'nghi ngờ lừa đảo - yêu cầu đặt cọc hoặc thu phí ứng viên',
+      },
+      {
+        pattern: /(việc\s*nhẹ\s*lương\s*cao|thu\s*nhập\s*khủng\s*tại\s*nhà|cộng\s*tác\s*viên\s*chốt\s*đơn)/i,
+        label: 'nghi ngờ lừa đảo - nội dung quảng cáo việc nhẹ lương cao',
+      },
+      {
+        pattern: /(cá\s*độ|tài\s*xỉu|lô\s*đề|xóc\s*đĩa|nổ\s*hũ|gái\s*gọi|kích\s*dục)/i,
+        label: 'nội dung vi phạm pháp luật hoặc thuần phong mỹ tục',
+      },
+    ];
+
+    for (const item of blockedPatterns) {
+      if (item.pattern.test(combined)) {
+        return item.label;
+      }
+    }
+
+    return null;
+  }
   // =====================================================
   // EMPLOYER PROFILE
   // =====================================================
@@ -347,6 +378,34 @@ export class JobsService {
     }
   }
 
+
+  private async resolveSkillIds(
+    tx: any,
+    skillIds: string[] = [],
+    customSkills: string[] = [],
+  ): Promise<string[]> {
+    const finalIds = new Set<string>(skillIds);
+
+    for (const rawName of customSkills) {
+      const cleanName = rawName.trim();
+      if (!cleanName) continue;
+
+      const existing = await tx.skill.findFirst({
+        where: { name: { equals: cleanName, mode: 'insensitive' } },
+      });
+
+      if (existing) {
+        finalIds.add(existing.id);
+      } else {
+        const created = await tx.skill.create({
+          data: { name: cleanName, status: true },
+        });
+        finalIds.add(created.id);
+      }
+    }
+
+    return Array.from(finalIds);
+  }
   // =====================================================
   // DISTANCE
   // =====================================================
@@ -593,7 +652,7 @@ export class JobsService {
           contactPhone: dto.contactPhone ?? null,
           experienceLevel: dto.experienceLevel ?? null,
           benefits: dto.benefits ?? null,
-
+          headcount: dto.headcount ?? 1,
           status: 'DRAFT',
         },
       });
@@ -602,11 +661,16 @@ export class JobsService {
       // SKILLS
       // =================================================
 
-      if (skillIds.length > 0) {
-        await tx.jobSkill.createMany({
-          data: skillIds.map((skillId) => ({
-            jobId: job.id,
+      const allSkillIds = await this.resolveSkillIds(
+        tx,
+        skillIds,
+        dto.customSkills ?? [],
+      );
 
+      if (allSkillIds.length > 0) {
+        await tx.jobSkill.createMany({
+          data: allSkillIds.map((skillId) => ({
+            jobId: job.id,
             skillId,
           })),
         });
@@ -723,6 +787,17 @@ export class JobsService {
       throw new BadRequestException('Tin tuyển dụng đang bị Admin ẩn');
     }
 
+    const unsafeReason = this.detectUnsafeJobContent(
+      dto.title ?? job.title,
+      dto.description ?? job.description,
+      dto.requirements !== undefined ? dto.requirements : job.requirements,
+      dto.benefits !== undefined ? dto.benefits : job.benefits,
+    );
+    if (unsafeReason) {
+      throw new BadRequestException(
+        `Nội dung tin tuyển dụng không hợp lệ do ${unsafeReason}.`,
+      );
+    }
     // =====================================================
     // CATEGORY
     // =====================================================
@@ -960,6 +1035,7 @@ export class JobsService {
           ...(dto.contactPhone !== undefined && { contactPhone: dto.contactPhone }),
           ...(dto.experienceLevel !== undefined && { experienceLevel: dto.experienceLevel }),
           ...(dto.benefits !== undefined && { benefits: dto.benefits }),
+          ...(dto.headcount !== undefined && { headcount: dto.headcount }),
         },
       });
 
@@ -967,16 +1043,22 @@ export class JobsService {
       // REPLACE SKILLS
       // =================================================
 
-      if (dto.skillIds !== undefined) {
+      if (dto.skillIds !== undefined || dto.customSkills !== undefined) {
+        const allSkillIds = await this.resolveSkillIds(
+          tx,
+          dto.skillIds ?? [],
+          dto.customSkills ?? [],
+        );
+
         await tx.jobSkill.deleteMany({
           where: {
             jobId,
           },
         });
 
-        if (dto.skillIds.length > 0) {
+        if (allSkillIds.length > 0) {
           await tx.jobSkill.createMany({
-            data: dto.skillIds.map((skillId) => ({
+            data: allSkillIds.map((skillId) => ({
               jobId,
               skillId,
             })),
@@ -1131,6 +1213,18 @@ export class JobsService {
           );
         }
 
+        const unsafeReason = this.detectUnsafeJobContent(
+          job.title,
+          job.description,
+          job.requirements,
+          job.benefits,
+        );
+        if (unsafeReason) {
+          throw new BadRequestException(
+            `Không thể đăng tin do phát hiện ${unsafeReason}. Vui lòng chỉnh sửa nội dung trước khi đăng.`,
+          );
+        }
+
         const activeJobCount = await tx.job.count({
           where: {
             employerId: employer.id,
@@ -1138,26 +1232,12 @@ export class JobsService {
           },
         });
 
-        const now = new Date();
-        const paidJobSlots = await tx.employerEntitlement.aggregate({
-          where: {
-            employerProfileId: employer.id,
-            key: ACTIVE_JOB_SLOTS_ENTITLEMENT,
-            status: 'ACTIVE',
-            startsAt: { lte: now },
-            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-          },
-          _sum: { grantedQuantity: true },
-        });
-        const activeJobLimit =
-          baseActiveJobLimit + (paidJobSlots._sum.grantedQuantity ?? 0);
-
-        if (activeJobCount >= activeJobLimit) {
+        if (activeJobCount >= baseActiveJobLimit) {
           throw new BadRequestException({
             code: 'EMPLOYER_ACTIVE_JOB_LIMIT',
             message:
-              'Bạn đã đạt giới hạn tin đang hiển thị. Hãy hoàn tất xác minh hoặc sử dụng gói dịch vụ phù hợp.',
-            activeJobLimit,
+              'Bạn đã đạt giới hạn tin đang hiển thị. Hãy hoàn tất xác minh tài khoản để đăng thêm tin.',
+            activeJobLimit: baseActiveJobLimit,
             verificationRequired: true,
           });
         }
@@ -1524,6 +1604,10 @@ export class JobsService {
             taxVerifiedAt: true,
 
             verificationStatus: true,
+
+            responseRate: true,
+
+            avgResponseMinutes: true,
           },
         },
 
@@ -1631,10 +1715,14 @@ export class JobsService {
     // =====================================================
 
     result.sort((a, b) => {
+      const urgentDiff = Number(b.isUrgent) - Number(a.isUrgent);
+      if (urgentDiff !== 0) return urgentDiff;
+
       const priorityDifference =
         Number(this.getPublicEmployerTrustInfo(b.employer).isVip) -
         Number(this.getPublicEmployerTrustInfo(a.employer).isVip);
       if (priorityDifference !== 0) return priorityDifference;
+
       return b.createdAt.getTime() - a.createdAt.getTime();
     });
 
@@ -1789,6 +1877,10 @@ export class JobsService {
             taxVerifiedAt: true,
 
             verificationStatus: true,
+
+            responseRate: true,
+
+            avgResponseMinutes: true,
           },
         },
 
@@ -1811,5 +1903,262 @@ export class JobsService {
         ...this.getPublicEmployerTrustInfo(job.employer),
       },
     };
+  }
+
+  // =====================================================
+  // REPORT JOB (AUTO-HIDE ON MULTIPLE REPORTS)
+  // =====================================================
+
+  async reportJob(
+    userId: string,
+    jobId: string,
+    reason: string,
+    description?: string,
+  ) {
+    const cleanReason = reason?.trim();
+    if (!cleanReason) {
+      throw new BadRequestException('Vui lòng chọn lý do báo cáo tin tuyển dụng');
+    }
+
+    const job = await this.prisma.job.findUnique({
+      where: { id: jobId },
+      select: { id: true, status: true, employer: { select: { userId: true } } },
+    });
+
+    if (!job) {
+      throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+    }
+
+    if (job.employer.userId === userId) {
+      throw new BadRequestException('Bạn không thể tự báo cáo tin của chính mình');
+    }
+
+    const existingReport = await this.prisma.report.findFirst({
+      where: {
+        reporterId: userId,
+        targetType: 'JOB',
+        targetId: jobId,
+        status: { in: ['OPEN', 'REVIEWING'] },
+      },
+    });
+
+    if (existingReport) {
+      throw new BadRequestException('Bạn đã gửi báo cáo cho tin tuyển dụng này trước đó');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const report = await tx.report.create({
+        data: {
+          reporterId: userId,
+          targetType: 'JOB',
+          targetId: jobId,
+          reason: cleanReason,
+          description: description?.trim() || null,
+        },
+      });
+
+      const activeReportsCount = await tx.report.count({
+        where: {
+          targetType: 'JOB',
+          targetId: jobId,
+          status: { in: ['OPEN', 'REVIEWING'] },
+        },
+      });
+
+      let autoHidden = false;
+      if (activeReportsCount >= 3 && job.status === 'PUBLISHED') {
+        await tx.job.update({
+          where: { id: jobId },
+          data: {
+            status: 'HIDDEN',
+            moderationReason:
+              'Tự động tạm ẩn do nhận nhiều báo cáo vi phạm từ người lao động',
+          },
+        });
+        autoHidden = true;
+      }
+
+      return {
+        reportId: report.id,
+        autoHidden,
+        message: autoHidden
+          ? 'Cảm ơn bạn. Tin tuyển dụng đã được tạm ẩn để quản trị viên kiểm tra.'
+          : 'Đã ghi nhận báo cáo của bạn.',
+      };
+    });
+  }
+
+  // =====================================================
+  // 10-SECOND AI QUICK PARSE
+  // =====================================================
+
+  async parseQuickJobPrompt(userId: string, prompt: string) {
+    const employer = await this.getEmployer(userId);
+
+    if (!prompt || prompt.trim().length < 5) {
+      throw new BadRequestException(
+        'Vui lòng nhập mô tả công việc ngắn gọn (ít nhất 5 ký tự)',
+      );
+    }
+
+    const [categories, skills] = await Promise.all([
+      this.prisma.category.findMany({ where: { status: true } }),
+      this.prisma.skill.findMany({ where: { status: true } }),
+    ]);
+
+    const aiBaseUrl =
+      process.env.AI_SERVICE_URL || 'http://joblink_ai_service:8000';
+
+    try {
+      const response = await fetch(`${aiBaseUrl}/parse-quick-job`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: prompt.trim(),
+          availableCategories: categories.map((c) => c.name),
+          availableSkills: skills.map((s) => s.name),
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!response.ok) {
+        throw new Error(`AI service returned ${response.status}`);
+      }
+
+      const parsed = await response.json();
+
+      const matchedCategory =
+        categories.find(
+          (c) =>
+            c.name.toLowerCase() === parsed.suggestedCategoryName?.toLowerCase(),
+        ) ??
+        categories[0] ??
+        null;
+
+      const matchedSkillIds = skills
+        .filter((s) =>
+          (parsed.suggestedSkillNames ?? []).some(
+            (name: string) => name.toLowerCase() === s.name.toLowerCase(),
+          ),
+        )
+        .map((s) => s.id);
+
+      const existingSkillNamesLower = new Set(
+        skills.map((s) => s.name.toLowerCase()),
+      );
+      const unmatchedSkillNames = (parsed.suggestedSkillNames ?? []).filter(
+        (name: string) => !existingSkillNamesLower.has(name.toLowerCase()),
+      );
+
+      return {
+        ...parsed,
+        benefits: parsed.benefits ?? null,
+        categoryId: matchedCategory?.id ?? null,
+        skillIds: matchedSkillIds,
+        customSkills: unmatchedSkillNames,
+        location: parsed.locationHint || employer.address || '',
+        contactPerson: employer.contactName ?? null,
+        contactPhone: employer.phone ?? null,
+      };
+    } catch {
+      return {
+        title: prompt.trim().slice(0, 80),
+        headcount: 1,
+        salary: null,
+        salaryType: 'HOURLY',
+        shiftType: 'FLEXIBLE',
+        startTime: '08:00',
+        endTime: '17:00',
+        workDays: [
+          'MONDAY',
+          'TUESDAY',
+          'WEDNESDAY',
+          'THURSDAY',
+          'FRIDAY',
+          'SATURDAY',
+        ],
+        workType: 'PART_TIME',
+        payoutFrequency: 'WEEKLY',
+        experienceLevel: 'NO_EXPERIENCE',
+        benefits: null,
+        categoryId: categories[0]?.id ?? null,
+        skillIds: [],
+        customSkills: [],
+        location: employer.address || '',
+        contactPerson: employer.contactName ?? null,
+        contactPhone: employer.phone ?? null,
+        description: prompt.trim(),
+        requirements: 'Nhanh nhẹn, đi làm đúng giờ.',
+      };
+    }
+  }
+
+  async quickParseJob(userId: string, prompt: string) {
+    return this.parseQuickJobPrompt(userId, prompt);
+  }
+
+  // =====================================================
+  // DUPLICATE JOB
+  // =====================================================
+
+  async duplicateJob(userId: string, jobId: string) {
+    const employer = await this.getEmployer(userId);
+
+    const sourceJob = await this.prisma.job.findFirst({
+      where: { id: jobId, employerId: employer.id },
+      include: { jobSkills: true },
+    });
+
+    if (!sourceJob) {
+      throw new NotFoundException('Không tìm thấy tin tuyển dụng gốc để nhân bản');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const cloned = await tx.job.create({
+        data: {
+          employerId: employer.id,
+          categoryId: sourceJob.categoryId,
+          title: `${sourceJob.title} (Bản sao)`,
+          description: sourceJob.description,
+          requirements: sourceJob.requirements,
+          salary: sourceJob.salary,
+          salaryType: sourceJob.salaryType,
+          location: sourceJob.location,
+          latitude: sourceJob.latitude,
+          longitude: sourceJob.longitude,
+          shiftType: sourceJob.shiftType,
+          startTime: sourceJob.startTime,
+          endTime: sourceJob.endTime,
+          workDays: sourceJob.workDays,
+          cvRequired: sourceJob.cvRequired,
+          workType: sourceJob.workType,
+          flexibleSchedule: sourceJob.flexibleSchedule,
+          payoutFrequency: sourceJob.payoutFrequency,
+          contactPerson: sourceJob.contactPerson,
+          contactPhone: sourceJob.contactPhone,
+          experienceLevel: sourceJob.experienceLevel,
+          benefits: sourceJob.benefits,
+          headcount: sourceJob.headcount ?? 1,
+          status: 'DRAFT',
+        },
+      });
+
+      if (sourceJob.jobSkills.length > 0) {
+        await tx.jobSkill.createMany({
+          data: sourceJob.jobSkills.map((js) => ({
+            jobId: cloned.id,
+            skillId: js.skillId,
+          })),
+        });
+      }
+
+      return tx.job.findUnique({
+        where: { id: cloned.id },
+        include: {
+          category: true,
+          jobSkills: { include: { skill: true } },
+        },
+      });
+    });
   }
 }

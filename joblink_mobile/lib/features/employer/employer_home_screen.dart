@@ -8,10 +8,8 @@ import '../../services/chat_service.dart';
 import '../../services/employer_job_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/push_notification_service.dart';
-
 import '../auth/login_screen.dart';
 import '../worker/worker_messages_screen.dart';
-
 import 'employer_create_job_screen.dart';
 import 'employer_job_applications_screen.dart';
 import 'employer_job_detail_screen.dart';
@@ -25,18 +23,19 @@ class EmployerHomeScreen extends StatefulWidget {
   State<EmployerHomeScreen> createState() => _EmployerHomeScreenState();
 }
 
-class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
+class _EmployerHomeScreenState extends State<EmployerHomeScreen>
+    with WidgetsBindingObserver {
   static const Color _primary = Color(0xFF2563EB);
-
   static const Color _background = Color(0xFFF5F7FB);
 
   final EmployerJobService _jobService = EmployerJobService();
-
   final ChatService _chatService = ChatService();
-
   final NotificationService _notificationService = NotificationService();
 
+  final Set<String> _processingJobIds = <String>{};
+
   int _selectedIndex = 0;
+  String _jobsFilterStatus = 'ALL';
 
   int _unreadMessages = 0;
   int _unreadNotifications = 0;
@@ -51,23 +50,37 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _loadJobs();
     _loadUnreadMessages();
     _loadUnreadNotifications();
 
-    _notificationSubscription = PushNotificationService
-        .instance
-        .onNotificationReceived
-        .listen((_) {
+    _notificationSubscription =
+        PushNotificationService.instance.onNotificationReceived.listen((_) {
           _loadUnreadNotifications();
+          _loadUnreadMessages();
+          if (_selectedIndex == 0 || _selectedIndex == 1) {
+            _loadJobs();
+          }
         });
   }
 
   @override
-  void dispose() {
-    _notificationSubscription?.cancel();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _loadUnreadMessages();
+      _loadUnreadNotifications();
+      if (_selectedIndex == 0 || _selectedIndex == 1) {
+        _loadJobs();
+      }
+    }
+  }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notificationSubscription?.cancel();
     super.dispose();
   }
 
@@ -85,23 +98,17 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
 
     try {
       final jobs = await _jobService.getMyJobs();
-
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _jobs = jobs;
       });
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _jobsError = 'Không thể tải tin tuyển dụng';
       });
-
       debugPrint('Load employer jobs failed: $error');
     } finally {
       if (mounted) {
@@ -119,10 +126,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
   Future<void> _loadUnreadMessages() async {
     try {
       final count = await _chatService.getTotalUnreadCount();
-
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _unreadMessages = count;
@@ -133,9 +137,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
   }
 
   void _updateUnreadMessages(int count) {
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
 
     setState(() {
       _unreadMessages = count;
@@ -149,10 +151,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
   Future<void> _loadUnreadNotifications() async {
     try {
       final count = await _notificationService.getUnreadCount();
-
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _unreadNotifications = count;
@@ -167,10 +166,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
       MaterialPageRoute(builder: (_) => const EmployerNotificationsScreen()),
     );
 
-    if (!mounted) {
-      return;
-    }
-
+    if (!mounted) return;
     await _loadUnreadNotifications();
   }
 
@@ -180,14 +176,11 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
 
   Future<void> _logout() async {
     await AuthService().logout();
-
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
 
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (_) => false,
+          (_) => false,
     );
   }
 
@@ -206,6 +199,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
       await _loadJobs();
       if (!mounted) return;
       setState(() {
+        _jobsFilterStatus = 'ALL';
         _selectedIndex = 1;
       });
     }
@@ -217,19 +211,13 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
 
   Future<void> _openJobDetail(Map<String, dynamic> job) async {
     final id = job['id']?.toString();
-
-    if (id == null || id.isEmpty) {
-      return;
-    }
+    if (id == null || id.isEmpty) return;
 
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => EmployerJobDetailScreen(jobId: id)),
     );
 
-    if (!mounted) {
-      return;
-    }
-
+    if (!mounted) return;
     await _loadJobs();
   }
 
@@ -239,10 +227,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
 
   Future<void> _openApplications(Map<String, dynamic> job) async {
     final id = job['id']?.toString();
-
-    if (id == null || id.isEmpty) {
-      return;
-    }
+    if (id == null || id.isEmpty) return;
 
     final title = job['title']?.toString() ?? 'Tin tuyển dụng';
 
@@ -253,10 +238,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
       ),
     );
 
-    if (!mounted) {
-      return;
-    }
-
+    if (!mounted) return;
     await _loadJobs();
     await _loadUnreadNotifications();
   }
@@ -267,25 +249,26 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
 
   Future<void> _runJobAction(Map<String, dynamic> job) async {
     final id = job['id']?.toString();
-
     final status = job['status']?.toString();
 
-    if (id == null || id.isEmpty || status == null) {
+    if (id == null ||
+        id.isEmpty ||
+        status == null ||
+        _processingJobIds.contains(id)) {
       return;
     }
+
+    setState(() => _processingJobIds.add(id));
 
     try {
       if (status == 'DRAFT') {
         await _jobService.publishJob(id);
-
         _showMessage('Đăng tin thành công');
       } else if (status == 'PUBLISHED') {
         await _jobService.closeJob(id);
-
         _showMessage('Đã đóng tin tuyển dụng');
       } else if (status == 'CLOSED') {
         await _jobService.republishJob(id);
-
         _showMessage('Đăng lại tin thành công');
       }
 
@@ -294,8 +277,11 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
       _showMessage(_dioMessage(error) ?? 'Không thể cập nhật tin tuyển dụng');
     } catch (error) {
       debugPrint('Job action failed: $error');
-
       _showMessage('Không thể cập nhật tin tuyển dụng');
+    } finally {
+      if (mounted) {
+        setState(() => _processingJobIds.remove(id));
+      }
     }
   }
 
@@ -314,9 +300,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
   }
 
   void _showMessage(String message) {
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -353,6 +337,13 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
     }
   }
 
+  void _openDraftJobsTab() {
+    setState(() {
+      _jobsFilterStatus = 'DRAFT';
+      _selectedIndex = 1;
+    });
+  }
+
   // =====================================================
   // BUILD
   // =====================================================
@@ -387,94 +378,75 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
         error: _jobsError,
         onRefresh: _loadJobs,
         onCreateJob: _openCreateJob,
+        onViewDrafts: _openDraftJobsTab,
         onOpenDetail: _openJobDetail,
         onViewApplicants: _openApplications,
       ),
-
       _EmployerJobsTab(
         jobs: _jobs,
         loading: _loadingJobs,
         error: _jobsError,
+        selectedStatus: _jobsFilterStatus,
+        onStatusChanged: (status) {
+          setState(() => _jobsFilterStatus = status);
+        },
         onRefresh: _loadJobs,
         onOpenDetail: _openJobDetail,
         onViewApplicants: _openApplications,
         onJobAction: _runJobAction,
         onDuplicateJob: (job) => _openCreateJob(templateJob: job),
       ),
-
       WorkerMessagesScreen(onUnreadChanged: _updateUnreadMessages),
-
       _EmployerProfileTab(onLogout: _logout),
     ];
 
     return Scaffold(
       backgroundColor: _background,
-
-      // =================================================
-      // APP BAR
-      // =================================================
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
         elevation: 0,
-
         title: Text(
           _appBarTitle(),
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
-
         actions: [
-
           if (_selectedIndex == 0 || _selectedIndex == 1)
             IconButton(
               tooltip: 'Làm mới',
               onPressed: _loadingJobs ? null : _loadJobs,
               icon: const Icon(Icons.refresh_rounded),
             ),
-
           _EmployerNotificationButton(
             count: _unreadNotifications,
             onPressed: _openNotifications,
           ),
-
           IconButton(
             tooltip: 'Đăng xuất',
             onPressed: _logout,
             icon: const Icon(Icons.logout_rounded),
           ),
-
           const SizedBox(width: 4),
         ],
       ),
-
-      // =================================================
-      // BODY
-      // =================================================
       body: IndexedStack(index: pageIndex, children: pages),
-
-      // =================================================
-      // NAVIGATION
-      // =================================================
       bottomNavigationBar: NavigationBar(
         height: 72,
         selectedIndex: _selectedIndex,
         backgroundColor: Colors.white,
         indicatorColor: _primary.withValues(alpha: 0.12),
         onDestinationSelected: _onNavigationSelected,
-
         destinations: [
           const NavigationDestination(
             icon: Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home_rounded, color: _primary),
             label: 'Trang chủ',
           ),
-
           const NavigationDestination(
             icon: Icon(Icons.work_outline_rounded),
             selectedIcon: Icon(Icons.work_rounded, color: _primary),
             label: 'Tin đăng',
           ),
-
           NavigationDestination(
             icon: Container(
               width: 44,
@@ -498,7 +470,6 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
             ),
             label: 'Đăng tin',
           ),
-
           NavigationDestination(
             icon: _MessageNavIcon(count: _unreadMessages),
             selectedIcon: _MessageNavIcon(
@@ -507,7 +478,6 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
             ),
             label: 'Tin nhắn',
           ),
-
           const NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
             selectedIcon: Icon(Icons.person_rounded, color: _primary),
@@ -522,13 +492,10 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen> {
     switch (_selectedIndex) {
       case 1:
         return 'Tin tuyển dụng';
-
       case 3:
         return 'Tin nhắn';
-
       case 4:
         return 'Hồ sơ Employer';
-
       default:
         return 'JobLink Employer';
     }
@@ -546,6 +513,7 @@ class _EmployerDashboard extends StatelessWidget {
     required this.error,
     required this.onRefresh,
     required this.onCreateJob,
+    required this.onViewDrafts,
     required this.onOpenDetail,
     required this.onViewApplicants,
   });
@@ -555,6 +523,7 @@ class _EmployerDashboard extends StatelessWidget {
   final String? error;
   final Future<void> Function() onRefresh;
   final VoidCallback onCreateJob;
+  final VoidCallback onViewDrafts;
   final Future<void> Function(Map<String, dynamic> job) onOpenDetail;
   final Future<void> Function(Map<String, dynamic> job) onViewApplicants;
 
@@ -727,23 +696,35 @@ class _EmployerDashboard extends StatelessWidget {
 
           if (draft > 0) ...[
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF59E0B).withValues(alpha: 0.09),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.edit_note_rounded, color: Color(0xFFF59E0B)),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      'Bạn đang có $draft tin bản nháp chưa công khai.',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+            InkWell(
+              onTap: onViewDrafts,
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.edit_note_rounded,
+                      color: Color(0xFFF59E0B),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        'Bạn đang có $draft tin bản nháp chưa công khai.',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      color: Color(0xFFD97706),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -778,10 +759,12 @@ class _EmployerDashboard extends StatelessWidget {
           else if (error != null)
             _SimpleMessage(icon: Icons.cloud_off_rounded, title: error!)
           else if (jobs.isEmpty)
-              const _SimpleMessage(
+              _SimpleMessage(
                 icon: Icons.work_outline_rounded,
                 title: 'Chưa có tin tuyển dụng',
-                subtitle: 'Bấm nút "+" ở thanh dưới cùng để tạo tin đầu tiên.',
+                subtitle: 'Tạo tin tuyển dụng đầu tiên để bắt đầu tìm ứng viên.',
+                actionLabel: 'Đăng tin ngay',
+                onAction: onCreateJob,
               )
             else
               ...jobs.take(3).map((job) {
@@ -805,11 +788,13 @@ class _EmployerDashboard extends StatelessWidget {
 // JOBS TAB
 // =========================================================
 
-class _EmployerJobsTab extends StatefulWidget {
+class _EmployerJobsTab extends StatelessWidget {
   const _EmployerJobsTab({
     required this.jobs,
     required this.loading,
     required this.error,
+    required this.selectedStatus,
+    required this.onStatusChanged,
     required this.onRefresh,
     required this.onOpenDetail,
     required this.onViewApplicants,
@@ -820,6 +805,8 @@ class _EmployerJobsTab extends StatefulWidget {
   final List<Map<String, dynamic>> jobs;
   final bool loading;
   final String? error;
+  final String selectedStatus;
+  final ValueChanged<String> onStatusChanged;
   final Future<void> Function() onRefresh;
   final Future<void> Function(Map<String, dynamic> job) onOpenDetail;
   final Future<void> Function(Map<String, dynamic> job) onViewApplicants;
@@ -827,63 +814,54 @@ class _EmployerJobsTab extends StatefulWidget {
   final void Function(Map<String, dynamic> job)? onDuplicateJob;
 
   @override
-  State<_EmployerJobsTab> createState() => _EmployerJobsTabState();
-}
-
-class _EmployerJobsTabState extends State<_EmployerJobsTab> {
-  String _selectedStatus = 'ALL';
-
-  @override
   Widget build(BuildContext context) {
-    final filteredJobs = _selectedStatus == 'ALL'
-        ? widget.jobs
-        : widget.jobs
-        .where((j) => j['status']?.toString() == _selectedStatus)
+    final filteredJobs = selectedStatus == 'ALL'
+        ? jobs
+        : jobs
+        .where((j) => j['status']?.toString() == selectedStatus)
         .toList();
 
     final filters = [
-      ('ALL', 'Tất cả (${widget.jobs.length})'),
+      ('ALL', 'Tất cả (${jobs.length})'),
       (
       'PUBLISHED',
-      'Đang đăng (${widget.jobs.where((j) => j['status'] == 'PUBLISHED').length})'
+      'Đang đăng (${jobs.where((j) => j['status'] == 'PUBLISHED').length})'
       ),
       (
       'DRAFT',
-      'Nháp (${widget.jobs.where((j) => j['status'] == 'DRAFT').length})'
+      'Nháp (${jobs.where((j) => j['status'] == 'DRAFT').length})'
       ),
       (
       'CLOSED',
-      'Đã đóng (${widget.jobs.where((j) => j['status'] == 'CLOSED').length})'
+      'Đã đóng (${jobs.where((j) => j['status'] == 'CLOSED').length})'
       ),
     ];
 
     return RefreshIndicator(
-      onRefresh: widget.onRefresh,
+      onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 30),
         children: [
-          // THANH LỌC TRẠNG THÁI THAY CHO NÚT ĐĂNG TIN BỊ TRÙNG
+          // THANH LỌC TRẠNG THÁI
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: filters.map((item) {
-                final selected = _selectedStatus == item.$1;
+                final selected = selectedStatus == item.$1;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     label: Text(item.$2),
                     selected: selected,
-                    onSelected: (_) =>
-                        setState(() => _selectedStatus = item.$1),
+                    onSelected: (_) => onStatusChanged(item.$1),
                     selectedColor:
                     const Color(0xFF2563EB).withValues(alpha: 0.14),
                     labelStyle: TextStyle(
                       color: selected
                           ? const Color(0xFF2563EB)
                           : Colors.grey.shade700,
-                      fontWeight:
-                      selected ? FontWeight.w700 : FontWeight.w500,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                       fontSize: 12.5,
                     ),
                   ),
@@ -894,20 +872,24 @@ class _EmployerJobsTabState extends State<_EmployerJobsTab> {
 
           const SizedBox(height: 14),
 
-          if (widget.loading)
+          if (loading)
             const Center(
               child: Padding(
                 padding: EdgeInsets.all(40),
                 child: CircularProgressIndicator(),
               ),
             )
-          else if (widget.error != null)
-            _SimpleMessage(icon: Icons.cloud_off_rounded, title: widget.error!)
+          else if (error != null)
+            _SimpleMessage(icon: Icons.cloud_off_rounded, title: error!)
           else if (filteredJobs.isEmpty)
-              const _SimpleMessage(
+              _SimpleMessage(
                 icon: Icons.work_outline_rounded,
-                title: 'Không có tin tuyển dụng nào',
-                subtitle: 'Bấm nút "+" ở thanh dưới cùng để tạo tin mới.',
+                title: jobs.isEmpty
+                    ? 'Chưa có tin tuyển dụng nào'
+                    : 'Không có tin ở trạng thái này',
+                subtitle: jobs.isEmpty
+                    ? 'Bấm nút "+" ở thanh dưới cùng để tạo tin mới.'
+                    : 'Chọn bộ lọc khác hoặc tạo tin tuyển dụng mới.',
               )
             else
               ...filteredJobs.map((job) {
@@ -915,11 +897,11 @@ class _EmployerJobsTabState extends State<_EmployerJobsTab> {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _EmployerJobCard(
                     job: job,
-                    onOpenDetail: () => widget.onOpenDetail(job),
-                    onViewApplicants: () => widget.onViewApplicants(job),
-                    onJobAction: () => widget.onJobAction(job),
-                    onDuplicate: widget.onDuplicateJob != null
-                        ? () => widget.onDuplicateJob!(job)
+                    onOpenDetail: () => onOpenDetail(job),
+                    onViewApplicants: () => onViewApplicants(job),
+                    onJobAction: () => onJobAction(job),
+                    onDuplicate: onDuplicateJob != null
+                        ? () => onDuplicateJob!(job)
                         : null,
                   ),
                 );
@@ -959,6 +941,7 @@ class _EmployerJobCard extends StatelessWidget {
 
     final location = job['location']?.toString();
     final salary = job['salary'];
+    final salaryNum = num.tryParse(salary?.toString() ?? '');
     final salaryUnit = _salaryUnitLabel(job['salaryType']?.toString());
     final shiftSummary = _buildShiftSummary(job);
     final isUrgent = job['urgent'] == true;
@@ -970,6 +953,26 @@ class _EmployerJobCard extends StatelessWidget {
         : (categoryName.toLowerCase() != title.toLowerCase()
         ? categoryName
         : '');
+
+    final menuItems = <PopupMenuEntry<String>>[
+      if (onJobAction != null &&
+          (status == 'DRAFT' || status == 'PUBLISHED' || status == 'CLOSED'))
+        PopupMenuItem(
+          value: 'STATUS',
+          child: Text(
+            status == 'DRAFT'
+                ? 'Đăng tin ngay'
+                : status == 'PUBLISHED'
+                ? 'Đóng tin tuyển dụng'
+                : 'Mở lại tin',
+          ),
+        ),
+      if (onDuplicate != null)
+        const PopupMenuItem(
+          value: 'DUPLICATE',
+          child: Text('Đăng tin tương tự'),
+        ),
+    ];
 
     return Material(
       color: Colors.white,
@@ -1076,7 +1079,7 @@ class _EmployerJobCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (!compact && (onJobAction != null || onDuplicate != null))
+                  if (!compact && menuItems.isNotEmpty)
                     PopupMenuButton<String>(
                       padding: EdgeInsets.zero,
                       icon: const Icon(
@@ -1088,27 +1091,7 @@ class _EmployerJobCard extends StatelessWidget {
                         if (value == 'STATUS') onJobAction?.call();
                         if (value == 'DUPLICATE') onDuplicate?.call();
                       },
-                      itemBuilder: (_) => [
-                        if (onJobAction != null &&
-                            (status == 'DRAFT' ||
-                                status == 'PUBLISHED' ||
-                                status == 'CLOSED'))
-                          PopupMenuItem(
-                            value: 'STATUS',
-                            child: Text(
-                              status == 'DRAFT'
-                                  ? 'Đăng tin ngay'
-                                  : status == 'PUBLISHED'
-                                  ? 'Đóng tin tuyển dụng'
-                                  : 'Mở lại tin',
-                            ),
-                          ),
-                        if (onDuplicate != null)
-                          const PopupMenuItem(
-                            value: 'DUPLICATE',
-                            child: Text('Đăng tin tương tự'),
-                          ),
-                      ],
+                      itemBuilder: (_) => menuItems,
                     ),
                 ],
               ),
@@ -1138,7 +1121,7 @@ class _EmployerJobCard extends StatelessWidget {
                 ),
               ],
 
-              if (salary != null) ...[
+              if (salaryNum != null && salaryNum > 0) ...[
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -1149,7 +1132,7 @@ class _EmployerJobCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      '${_formatMoney(salary)} VNĐ$salaryUnit',
+                      '${_formatMoney(salaryNum)} VNĐ$salaryUnit',
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -1200,7 +1183,6 @@ String _salaryUnitLabel(String? type) {
 
 String _buildShiftSummary(Map<String, dynamic> job) {
   final rawDays = job['workDays'];
-  if (rawDays is! List || rawDays.isEmpty) return '';
 
   const dayMap = {
     'MONDAY': 'T2',
@@ -1212,29 +1194,34 @@ String _buildShiftSummary(Map<String, dynamic> job) {
     'SUNDAY': 'CN',
   };
 
-  final days = rawDays
+  final days = rawDays is List
+      ? rawDays
       .map((d) => dayMap[d.toString()] ?? '')
       .where((d) => d.isNotEmpty)
-      .join(', ');
+      .join(', ')
+      : '';
 
   String fmtTime(dynamic val) {
     if (val == null) return '';
-    final m = RegExp(r'T?(\d{2}:\d{2})').firstMatch(val.toString());
+    final m = RegExp(r'T?(\d{1,2}:\d{2})').firstMatch(val.toString());
     return m != null ? m.group(1)! : '';
   }
 
   final start = fmtTime(job['startTime']);
   final end = fmtTime(job['endTime']);
-  if (start.isNotEmpty && end.isNotEmpty) {
+  final hasTime = start.isNotEmpty && end.isNotEmpty;
+
+  if (days.isNotEmpty && hasTime) {
     return '$days • $start - $end';
   }
-  return days;
+  if (days.isNotEmpty) {
+    return days;
+  }
+  if (hasTime) {
+    return '$start - $end';
+  }
+  return '';
 }
-
-// =========================================================
-// JOB CARD
-// =========================================================
-
 
 // =========================================================
 // PROFILE
@@ -1250,6 +1237,7 @@ class _EmployerProfileTab extends StatelessWidget {
     return EmployerProfileScreen(onLogout: onLogout);
   }
 }
+
 // =========================================================
 // MESSAGE BADGE
 // =========================================================
@@ -1276,7 +1264,6 @@ class _MessageNavIcon extends StatelessWidget {
               color: selected ? const Color(0xFF2563EB) : null,
             ),
           ),
-
           if (count > 0)
             Positioned(
               right: -5,
@@ -1330,7 +1317,6 @@ class _EmployerNotificationButton extends StatelessWidget {
           clipBehavior: Clip.none,
           children: [
             const Center(child: Icon(Icons.notifications_none_rounded)),
-
             if (count > 0)
               Positioned(
                 right: -3,
@@ -1391,16 +1377,12 @@ class _StatCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: const Color(0xFF2563EB)),
-
           const SizedBox(height: 8),
-
           Text(
             value,
             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
           ),
-
           const SizedBox(height: 2),
-
           Text(
             label,
             maxLines: 1,
@@ -1422,11 +1404,15 @@ class _SimpleMessage extends StatelessWidget {
     required this.icon,
     required this.title,
     this.subtitle,
+    this.actionLabel,
+    this.onAction,
   });
 
   final IconData icon;
   final String title;
   final String? subtitle;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1441,22 +1427,26 @@ class _SimpleMessage extends StatelessWidget {
       child: Column(
         children: [
           Icon(icon, size: 42, color: Colors.grey.shade400),
-
           const SizedBox(height: 10),
-
           Text(
             title,
             textAlign: TextAlign.center,
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
-
           if (subtitle != null) ...[
             const SizedBox(height: 6),
-
             Text(
               subtitle!,
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey.shade600, height: 1.4),
+            ),
+          ],
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: onAction,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: Text(actionLabel!),
             ),
           ],
         ],
@@ -1473,7 +1463,6 @@ Map<String, dynamic>? _asMap(dynamic value) {
   if (value is Map) {
     return Map<String, dynamic>.from(value);
   }
-
   return null;
 }
 
@@ -1481,13 +1470,10 @@ Map<String, dynamic>? _asMap(dynamic value) {
   switch (status) {
     case 'PUBLISHED':
       return ('Đang đăng', const Color(0xFF16A34A));
-
     case 'CLOSED':
       return ('Đã đóng', Colors.grey);
-
     case 'HIDDEN':
       return ('Đã ẩn', const Color(0xFFDC2626));
-
     default:
       return ('Bản nháp', const Color(0xFFF59E0B));
   }
@@ -1501,14 +1487,11 @@ String _formatMoney(dynamic value) {
   }
 
   final text = number.round().toString();
-
   final buffer = StringBuffer();
 
   for (var i = 0; i < text.length; i++) {
     final remaining = text.length - i;
-
     buffer.write(text[i]);
-
     if (remaining > 1 && remaining % 3 == 1) {
       buffer.write('.');
     }

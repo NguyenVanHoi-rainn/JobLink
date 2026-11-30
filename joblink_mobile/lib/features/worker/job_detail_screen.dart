@@ -5,17 +5,29 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../models/employer_directory.dart';
 import '../../models/job.dart';
+import '../../services/auth_service.dart';
 import '../../services/job_service.dart';
 import '../../services/worker_profile_service.dart';
-import '../../services/auth_service.dart';
 import '../auth/auth_prompt.dart';
+import 'employer_detail_screen.dart';
 
 class JobDetailScreen extends StatefulWidget {
-  const JobDetailScreen({super.key, required this.job, this.guestMode = false});
+  const JobDetailScreen({
+    super.key,
+    required this.job,
+    this.guestMode = false,
+    this.distanceKm,
+    this.aiPercentage,
+    this.aiReasons = const [],
+  });
 
   final Job job;
   final bool guestMode;
+  final double? distanceKm;
+  final int? aiPercentage;
+  final List<String> aiReasons;
 
   @override
   State<JobDetailScreen> createState() => _JobDetailScreenState();
@@ -41,12 +53,39 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
   List<Job> _similarJobs = [];
 
   Job get job => widget.job;
+  double? get _effectiveDistanceKm => widget.distanceKm ?? job.distanceKm;
+  bool get _canOpenEmployerProfile =>
+      job.employerId != null && job.employerId!.trim().isNotEmpty;
 
   @override
   void initState() {
     super.initState();
     _loadState();
     _loadSimilarJobs();
+  }
+
+  void _openEmployerProfile() {
+    final employerId = job.employerId?.trim();
+    if (employerId == null || employerId.isEmpty) return;
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => EmployerDetailScreen(
+          employerId: employerId,
+          guestMode: widget.guestMode,
+          initialSummary: EmployerSummary(
+            id: employerId,
+            companyName: job.employerName ?? 'Nhà tuyển dụng',
+            employerType: job.employerType,
+            logoUrl: job.employerAvatarUrl,
+            verificationStatus:
+            job.employerVerified ? 'VERIFIED' : 'UNVERIFIED',
+            isVip: false,
+            verificationLabel: job.employerVerificationLabel,
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadSimilarJobs() async {
@@ -94,6 +133,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       final applied = await _jobService.hasApplied(job.id);
 
       List<Map<String, dynamic>> cvs = [];
+
       if (job.cvRequired) {
         cvs = await _jobService.getMyCvs();
       }
@@ -333,6 +373,9 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final distanceKm = _effectiveDistanceKm;
+    final hasRequirementsText = job.requirements?.trim().isNotEmpty == true;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FB),
       appBar: AppBar(
@@ -388,9 +431,22 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _HeaderCard(job: job),
+            _HeaderCard(
+              job: job,
+              distanceKm: distanceKm,
+              aiPercentage: widget.aiPercentage,
+              onTapEmployer:
+              _canOpenEmployerProfile ? _openEmployerProfile : null,
+            ),
+            if (widget.aiPercentage != null &&
+                widget.aiReasons.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _AiReasonsCard(
+                percentage: widget.aiPercentage!,
+                reasons: widget.aiReasons,
+              ),
+            ],
             const SizedBox(height: 18),
-
             _SectionCard(
               title: 'Thông tin chung',
               child: Column(
@@ -403,7 +459,12 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                   _DetailRow(
                     icon: Icons.location_on_outlined,
                     label: 'Địa điểm',
-                    value: job.location ?? 'Chưa cập nhật',
+                    value: job.location?.trim().isNotEmpty == true
+                        ? job.location!
+                        : 'Chưa cập nhật',
+                    trailingBadge: distanceKm != null
+                        ? _DistanceBadge(distanceKm: distanceKm)
+                        : null,
                   ),
                   _DetailRow(
                     icon: Icons.schedule_rounded,
@@ -430,8 +491,6 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                 ],
               ),
             ),
-
-            // Bản đồ OpenStreetMap hiển thị khi có tọa độ
             if (job.hasCoordinates) ...[
               const SizedBox(height: 18),
               _SectionCard(
@@ -480,19 +539,37 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Expanded(
-                          child: Text(
-                            job.locationDistanceText,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.grey.shade600,
-                              fontWeight: FontWeight.w500,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                job.location?.trim().isNotEmpty == true
+                                    ? job.location!
+                                    : 'Tọa độ địa điểm làm việc',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              if (distanceKm != null) ...[
+                                const SizedBox(height: 6),
+                                _DistanceBadge(
+                                  distanceKm: distanceKm,
+                                  prefix: 'Cách bạn ',
+                                ),
+                              ],
+                            ],
                           ),
                         ),
+                        const SizedBox(width: 8),
                         TextButton.icon(
                           onPressed: () async {
                             final uri = Uri.parse(
@@ -514,9 +591,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                 ),
               ),
             ],
-
             const SizedBox(height: 18),
-
             _SectionCard(
               title: 'Mô tả công việc',
               child: Text(
@@ -526,60 +601,108 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                 style: TextStyle(color: Colors.grey.shade700, height: 1.6),
               ),
             ),
-
-            if (job.skills.isNotEmpty) ...[
+            if (hasRequirementsText || job.skills.isNotEmpty) ...[
               const SizedBox(height: 18),
               _SectionCard(
                 title: 'Yêu cầu công việc',
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: job.skills
-                      .map((skill) => _SkillChip(text: skill))
-                      .toList(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (hasRequirementsText)
+                      Text(
+                        job.requirements!.trim(),
+                        style: TextStyle(
+                          color: Colors.grey.shade700,
+                          height: 1.6,
+                        ),
+                      ),
+                    if (hasRequirementsText && job.skills.isNotEmpty)
+                      const SizedBox(height: 12),
+                    if (job.skills.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: job.skills
+                            .map((skill) => _SkillChip(text: skill))
+                            .toList(),
+                      ),
+                  ],
                 ),
               ),
             ],
-
             if (job.employerName?.isNotEmpty == true) ...[
               const SizedBox(height: 18),
               _SectionCard(
                 title: 'Nhà tuyển dụng',
-                child: Row(
-                  children: [
-                    _EmployerLogo(job: job),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            job.employerName!,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: _canOpenEmployerProfile ? _openEmployerProfile : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        _EmployerLogo(job: job),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      job.employerName!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  if (job.employerVerified) ...[
+                                    const SizedBox(width: 5),
+                                    const Icon(
+                                      Icons.verified_rounded,
+                                      size: 17,
+                                      color: Color(0xFF2563EB),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                job.employerVerificationLabel ??
+                                    (job.employerType == 'INDIVIDUAL'
+                                        ? 'Cá nhân / Hộ gia đình'
+                                        : 'Nhà tuyển dụng'),
+                                style: TextStyle(
+                                  color: Colors.grey.shade600,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              if (_canOpenEmployerProfile) ...[
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Xem hồ sơ & đánh giá uy tín',
+                                  style: TextStyle(
+                                    color: Color(0xFF2563EB),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            job.employerVerificationLabel ??
-                                (job.employerType == 'INDIVIDUAL'
-                                    ? 'Cá nhân / Hộ gia đình'
-                                    : 'Nhà tuyển dụng'),
-                            style: TextStyle(
-                              color: Colors.grey.shade600,
-                              fontSize: 12,
-                            ),
+                        ),
+                        if (_canOpenEmployerProfile)
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: Color(0xFF2563EB),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
-                    if (job.employerVerified)
-                      const Icon(
-                        Icons.verified_rounded,
-                        color: Color(0xFF2563EB),
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -628,11 +751,10 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) =>
-                                    JobDetailScreen(
-                                      job: similarJob,
-                                      guestMode: widget.guestMode,
-                                    ),
+                                builder: (_) => JobDetailScreen(
+                                  job: similarJob,
+                                  guestMode: widget.guestMode,
+                                ),
                               ),
                             );
                           },
@@ -708,9 +830,17 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
 }
 
 class _HeaderCard extends StatelessWidget {
-  const _HeaderCard({required this.job});
+  const _HeaderCard({
+    required this.job,
+    this.distanceKm,
+    this.aiPercentage,
+    this.onTapEmployer,
+  });
 
   final Job job;
+  final double? distanceKm;
+  final int? aiPercentage;
+  final VoidCallback? onTapEmployer;
 
   @override
   Widget build(BuildContext context) {
@@ -728,55 +858,96 @@ class _HeaderCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _EmployerLogo(job: job),
-              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      job.employerName ?? 'Nhà tuyển dụng',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    if (job.employerVerified) ...[
-                      const SizedBox(height: 4),
-                      const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.verified_rounded,
-                            color: Color(0xFF2563EB),
-                            size: 15,
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            'Đã xác thực',
-                            style: TextStyle(
-                              color: Color(0xFF2563EB),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: onTapEmployer,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _EmployerLogo(job: job),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              job.employerName ?? 'Nhà tuyển dụng',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (job.employerType != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        job.employerType == 'INDIVIDUAL'
-                            ? 'Cá nhân / Hộ gia đình'
-                            : 'Doanh nghiệp / Cửa hàng',
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 11.5,
+                            if (job.employerVerified) ...[
+                              const SizedBox(height: 4),
+                              const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.verified_rounded,
+                                    color: Color(0xFF2563EB),
+                                    size: 15,
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Đã xác thực',
+                                    style: TextStyle(
+                                      color: Color(0xFF2563EB),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (job.employerType != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                job.employerType == 'INDIVIDUAL'
+                                    ? 'Cá nhân / Hộ gia đình'
+                                    : 'Doanh nghiệp / Cửa hàng',
+                                style: TextStyle(
+                                  color: Colors.grey.shade600,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
+              if (aiPercentage != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7C3AED),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 13,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Phù hợp $aiPercentage%',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 17),
@@ -816,21 +987,13 @@ class _HeaderCard extends StatelessWidget {
               ),
             ],
           ),
-          if (job.employerIsVip ||
-              job.employerVerificationLabel != null ||
-              job.cvRequired) ...[
+          if (job.employerVerificationLabel != null || job.cvRequired) ...[
             const SizedBox(height: 12),
             Wrap(
               spacing: 7,
               runSpacing: 7,
               children: [
-                if (job.employerIsVip)
-                  const _DetailBadge(
-                    label: 'Nhà tuyển dụng uy tín',
-                    icon: Icons.verified_rounded,
-                    color: Color(0xFF15803D),
-                  )
-                else if (job.employerVerificationLabel != null)
+                if (job.employerVerificationLabel != null)
                   _DetailBadge(
                     label: job.employerVerificationLabel!,
                     icon: Icons.verified_user_outlined,
@@ -884,16 +1047,150 @@ class _HeaderCard extends StatelessWidget {
               Icon(
                 Icons.location_on_outlined,
                 size: 18,
-                color: Colors.grey.shade600,
+                color: distanceKm != null
+                    ? const Color(0xFF2563EB)
+                    : Colors.grey.shade600,
               ),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  job.location ?? 'Chưa cập nhật địa điểm',
+                  job.location?.trim().isNotEmpty == true
+                      ? job.location!
+                      : 'Chưa cập nhật địa điểm',
                   style: TextStyle(color: Colors.grey.shade700, height: 1.35),
                 ),
               ),
+              if (distanceKm != null) ...[
+                const SizedBox(width: 8),
+                _DistanceBadge(distanceKm: distanceKm!),
+              ],
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AiReasonsCard extends StatelessWidget {
+  const _AiReasonsCard({
+    required this.percentage,
+    required this.reasons,
+  });
+
+  final int percentage;
+  final List<String> reasons;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: const Color(0xFF7C3AED).withValues(alpha: 0.28),
+        ),
+        gradient: LinearGradient(
+          colors: [
+            Colors.white,
+            const Color(0xFF7C3AED).withValues(alpha: 0.04),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.auto_awesome_rounded,
+                size: 18,
+                color: Color(0xFF7C3AED),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'Vì sao AI gợi ý công việc này ($percentage%)',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF5B21B6),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: reasons
+                .map(
+                  (reason) => Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF7C3AED).withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  reason,
+                  style: const TextStyle(
+                    color: Color(0xFF6D28D9),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            )
+                .toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DistanceBadge extends StatelessWidget {
+  const _DistanceBadge({
+    required this.distanceKm,
+    this.prefix = '',
+  });
+
+  final double distanceKm;
+  final String prefix;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFDBEAFE)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.near_me_rounded,
+            size: 11.5,
+            color: Color(0xFF2563EB),
+          ),
+          const SizedBox(width: 3),
+          Text(
+            '$prefix${distanceKm.toStringAsFixed(1)} km',
+            style: const TextStyle(
+              color: Color(0xFF2563EB),
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ],
       ),
@@ -908,7 +1205,7 @@ class _EmployerLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final imageUrl = job.employerLogoUrl;
+    final imageUrl = job.employerAvatarUrl;
     if (imageUrl != null && imageUrl.trim().isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(14),
@@ -1074,12 +1371,14 @@ class _DetailRow extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
+    this.trailingBadge,
     this.last = false,
   });
 
   final IconData icon;
   final String label;
   final String value;
+  final Widget? trailingBadge;
   final bool last;
 
   @override
@@ -1087,6 +1386,7 @@ class _DetailRow extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(bottom: last ? 0 : 15),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: 39,
@@ -1111,6 +1411,10 @@ class _DetailRow extends StatelessWidget {
                   value,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
+                if (trailingBadge != null) ...[
+                  const SizedBox(height: 6),
+                  trailingBadge!,
+                ],
               ],
             ),
           ),
@@ -1144,4 +1448,3 @@ class _SkillChip extends StatelessWidget {
     );
   }
 }
-

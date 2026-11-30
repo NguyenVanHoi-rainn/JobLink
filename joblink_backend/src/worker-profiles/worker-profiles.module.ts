@@ -5,6 +5,7 @@ import {
 import {
   AuthModule,
 } from '../auth/auth.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 
 import {
   WorkerProfilesController,
@@ -17,6 +18,7 @@ import {
 @Module({
   imports: [
     AuthModule,
+    NotificationsModule,
   ],
 
   controllers: [

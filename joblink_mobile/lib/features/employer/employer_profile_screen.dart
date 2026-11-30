@@ -1,10 +1,14 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/constants/api_constants.dart';
 import '../../services/employer_profile_service.dart';
+import '../../widgets/avatar_crop_dialog.dart';
 
 enum _EmployerProfileSection { account, details, branding }
 
@@ -21,24 +25,27 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
   static const Color _primary = Color(0xFF5B2BBF);
 
   final EmployerProfileService _service = EmployerProfileService();
+  final TextEditingController _phoneOtpController = TextEditingController();
 
   Map<String, dynamic>? _profile;
 
   bool _loading = true;
-  bool _submitting = false;
-  bool _lookingUpTax = false;
   bool _requestingOtp = false;
   bool _verifyingIdentity = false;
-  bool _downloadingLicense = false;
-  final TextEditingController _phoneOtpController = TextEditingController();
+  bool _uploadingAvatar = false;
 
   String? _error;
 
   @override
   void initState() {
     super.initState();
-
     _load();
+  }
+
+  @override
+  void dispose() {
+    _phoneOtpController.dispose();
+    super.dispose();
   }
 
   // =====================================================
@@ -55,20 +62,14 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
 
     try {
       final profile = await _service.getProfile();
-
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _profile = profile;
       });
     } catch (error) {
       debugPrint('Load employer profile failed: $error');
-
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _error = 'Không thể tải hồ sơ Employer';
@@ -83,20 +84,18 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
   }
 
   // =====================================================
-  // EDIT
+  // EDIT & TYPE SELECTION
   // =====================================================
 
   Future<void> _edit(_EmployerProfileSection section) async {
     final profile = _profile;
+    if (profile == null) return;
 
-    if (profile == null) {
-      return;
-    }
     if (profile['employerType'] == 'COMPANY' &&
         profile['verificationStatus'] == 'PENDING' &&
-        section != _EmployerProfileSection.branding) {
+        section == _EmployerProfileSection.details) {
       _showMessage(
-        'Hồ sơ đang chờ Admin xử lý; thông tin pháp lý đang bị khóa.',
+        'Hồ sơ đang chờ Admin xử lý; thông tin pháp lý công ty đang tạm khóa.',
       );
       return;
     }
@@ -127,37 +126,71 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     }
   }
 
-  int _profileCompletion(Map<String, dynamic> profile, bool isCompany) {
-    final requiredValues = isCompany
-        ? [
-            profile['companyName'],
-            profile['contactName'],
-            profile['phone'],
-            profile['address'],
-            profile['taxCode'],
-            profile['companySize'],
-          ]
-        : [
-            _text(profile['contactName']) ?? profile['companyName'],
-            profile['phone'],
-            profile['address'],
-          ];
-    final completed = requiredValues
-        .where((value) => _text(value) != null)
-        .length;
-    return ((completed / requiredValues.length) * 100).round();
+  Future<void> _confirmSwitchEmployerType(bool isCompany) async {
+    final targetType = isCompany ? 'INDIVIDUAL' : 'COMPANY';
+    final targetLabel = isCompany
+        ? 'Cá nhân / Hộ gia đình'
+        : 'Doanh nghiệp / Cửa hàng';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Chuyển loại hình tuyển dụng'),
+        content: Text(
+          'Bạn muốn chuyển hồ sơ sang "$targetLabel"? Các tin tuyển dụng hiện tại vẫn được giữ nguyên.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Chuyển đổi'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _chooseEmployerType(targetType);
+    }
   }
 
-  bool _hasAccountContact(
-    Map<String, dynamic> profile, {
-    required bool isCompany,
-  }) =>
-      (isCompany
-              ? _text(profile['contactName'])
-              : _text(profile['contactName']) ??
-                    _text(profile['companyName'])) !=
-          null &&
-      _text(profile['phone']) != null;
+  // =====================================================
+  // COMPLETION CHECKS
+  // =====================================================
+
+  bool _hasAccountComplete(
+      Map<String, dynamic> profile, {
+        required bool isCompany,
+      }) {
+    final name = isCompany
+        ? _text(profile['contactName'])
+        : (_text(profile['contactName']) ?? _text(profile['companyName']));
+    final hasPhone = _text(profile['phone']) != null;
+
+    if (isCompany) {
+      return name != null && hasPhone;
+    }
+    return name != null && hasPhone && _text(profile['address']) != null;
+  }
+
+  bool _hasCompanyDetailsComplete(Map<String, dynamic> profile) {
+    return _text(profile['companyName']) != null &&
+        _text(profile['taxCode']) != null &&
+        _text(profile['companySize']) != null &&
+        _text(profile['address']) != null;
+  }
+
+  bool _hasBrandingContent(Map<String, dynamic> profile) {
+    return _text(profile['website']) != null ||
+        _text(profile['description']) != null;
+  }
+
+  // =====================================================
+  // PHONE OTP & IDENTITY VERIFICATION
+  // =====================================================
 
   Future<void> _requestPhoneOtp() async {
     if (_requestingOtp) return;
@@ -194,34 +227,12 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     }
   }
 
-  Future<void> _handleIndividualVerification() async {
-    final profile = _profile;
-    if (profile == null) return;
-
-    if (_text(profile['contactName']) == null &&
-        _text(profile['companyName']) == null) {
-      _showMessage('Hãy bổ sung họ tên trước khi xác minh CCCD.');
-      await _edit(_EmployerProfileSection.account);
-      return;
-    }
-
-    if (_text(profile['address']) == null) {
-      _showMessage('Hãy bổ sung địa chỉ trong Thông tin cá nhân trước.');
-      await _edit(_EmployerProfileSection.details);
-      return;
-    }
-
-    if (_text(profile['phone']) == null) {
-      _showMessage('Hãy bổ sung số điện thoại trong Thông tin tài khoản.');
-      await _edit(_EmployerProfileSection.account);
-      return;
-    }
-
-    if (profile['phoneVerifiedAt'] == null) {
-      _phoneOtpController.clear();
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
+  Future<void> _openPhoneOtpDialog() async {
+    _phoneOtpController.clear();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
           title: const Text('Xác minh số điện thoại'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -242,7 +253,13 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: _requestingOtp ? null : _requestPhoneOtp,
+              onPressed: _requestingOtp
+                  ? null
+                  : () async {
+                setDialogState(() {});
+                await _requestPhoneOtp();
+                if (dialogContext.mounted) setDialogState(() {});
+              },
               child: Text(_requestingOtp ? 'Đang gửi...' : 'Gửi mã OTP'),
             ),
             FilledButton(
@@ -255,7 +272,30 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _handleIndividualVerification() async {
+    final profile = _profile;
+    if (profile == null) return;
+
+    final hasName =
+        _text(profile['contactName']) != null ||
+            _text(profile['companyName']) != null;
+    final hasAddress = _text(profile['address']) != null;
+    final hasPhone = _text(profile['phone']) != null;
+
+    if (!hasName || !hasAddress || !hasPhone) {
+      _showMessage(
+        'Hãy hoàn thiện Họ tên, Số điện thoại và Địa chỉ trước khi xác minh.',
       );
+      await _edit(_EmployerProfileSection.account);
+      return;
+    }
+
+    if (profile['phoneVerifiedAt'] == null) {
+      await _openPhoneOtpDialog();
       return;
     }
 
@@ -272,21 +312,18 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
   }
 
   Future<void> _showCompanyVerification() async {
-    final status = _text(_profile?['verificationStatus']) ?? 'UNVERIFIED';
-    await Navigator.of(context).push<void>(
+    final profile = _profile;
+    if (profile == null) return;
+
+    final updated = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => _EmployerLegalProfileScreen(
-          status: status,
-          rejectionReason: _text(_profile?['rejectionReason']),
-          taxCode: _text(_profile?['taxCode']),
-          licenseUploaded: _text(_profile?['businessLicense']) != null,
-          onLookupTaxCode: _lookupTaxCode,
-          onSubmit: _submitVerification,
-          onDownload: _downloadBusinessLicense,
-          onEditCompanyDetails: () => _edit(_EmployerProfileSection.details),
-        ),
+        builder: (_) => _EmployerLegalProfileScreen(initialProfile: profile),
       ),
     );
+
+    if (updated == true && mounted) {
+      await _load();
+    }
   }
 
   Future<void> _startIdentityVerification() async {
@@ -324,55 +361,6 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     }
   }
 
-  Future<void> _downloadBusinessLicense() async {
-    if (_downloadingLicense) return;
-    setState(() => _downloadingLicense = true);
-    try {
-      final bytes = await _service.downloadBusinessLicense();
-      final storedName = _text(_profile?['businessLicense']);
-      final storedExtension = storedName?.split('.').last.toLowerCase();
-      final extension =
-          const {'pdf', 'jpg', 'jpeg', 'png'}.contains(storedExtension)
-          ? storedExtension!
-          : 'pdf';
-      final mimeType = switch (extension) {
-        'jpg' || 'jpeg' => 'image/jpeg',
-        'png' => 'image/png',
-        _ => 'application/pdf',
-      };
-      final savedPath = await FilePicker.saveFile(
-        dialogTitle: 'Lưu giấy phép kinh doanh',
-        fileName: 'giay-phep-kinh-doanh.$extension',
-        bytes: Uint8List.fromList(bytes),
-        mimeType: mimeType,
-        type: FileType.custom,
-        allowedExtensions: [extension],
-      );
-      if (savedPath != null && mounted) {
-        _showMessage('Đã lưu giấy phép kinh doanh.');
-      }
-    } on DioException catch (error) {
-      _showMessage(
-        _dioMessage(error) ?? 'Không thể tải giấy phép kinh doanh.',
-        error: true,
-      );
-    } on MissingPluginException catch (error) {
-      _showMessage(
-        error.message ?? 'Tính năng lưu tệp không khả dụng trên thiết bị này.',
-        error: true,
-      );
-    } on PlatformException catch (error) {
-      _showMessage(
-        error.message ?? 'Không thể lưu giấy phép kinh doanh.',
-        error: true,
-      );
-    } on StateError catch (error) {
-      _showMessage(error.message, error: true);
-    } finally {
-      if (mounted) setState(() => _downloadingLicense = false);
-    }
-  }
-
   Future<void> _refreshIdentityVerification() async {
     if (_verifyingIdentity) return;
     setState(() => _verifyingIdentity = true);
@@ -396,170 +384,109 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
   }
 
   // =====================================================
-  // SUBMIT VERIFY
+  // AVATAR UPLOAD & LOGOUT
   // =====================================================
 
-  Future<void> _lookupTaxCode() async {
-    if (_lookingUpTax) return;
-    final taxCode = _text(_profile?['taxCode']);
-    if (taxCode == null || taxCode.isEmpty) {
-      _showMessage(
-        'Hãy nhập mã số thuế trong phần chỉnh sửa hồ sơ.',
-        error: true,
-      );
-      return;
-    }
-
-    setState(() => _lookingUpTax = true);
-    try {
-      final result = await _service.lookupTaxCode(taxCode);
-      await _load();
-      if (mounted) {
-        _showMessage(
-          result['message']?.toString() ?? 'Đã tra cứu mã số thuế.',
-          error: result['active'] != true,
-        );
-      }
-    } on DioException catch (error) {
-      if (mounted) {
-        _showMessage(
-          _dioMessage(error) ?? 'Không thể tra cứu mã số thuế.',
-          error: true,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _lookingUpTax = false);
-    }
-  }
-
-  Future<void> _submitVerification() async {
-    if (_submitting) {
-      return;
-    }
-
-    final taxCode = _text(_profile?['taxCode']);
-    if (taxCode == null || taxCode.isEmpty) {
-      _showMessage('Hãy cập nhật mã số thuế trước.', error: true);
-      return;
-    }
+  Future<void> _pickAndUploadAvatar() async {
+    if (_uploadingAvatar) return;
 
     final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+      type: FileType.image,
+      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
     );
     if (file == null) return;
 
     final filePath = file.path;
     if (filePath == null) {
-      _showMessage('Không thể đọc giấy phép đã chọn.', error: true);
+      _showMessage('Không thể đọc file ảnh đã chọn.', error: true);
       return;
     }
 
-    final fileSize = file.lengthSync() ?? await file.length();
-    if (fileSize == null || fileSize > 5 * 1024 * 1024) {
-      _showMessage('Giấy phép phải nhỏ hơn hoặc bằng 5 MB.', error: true);
-      return;
-    }
-
+    final rawBytes = await File(filePath).readAsBytes();
     if (!mounted) return;
+
+    final croppedPath = await AvatarCropScreen.open(
+      context,
+      imageBytes: rawBytes,
+    );
+    if (croppedPath == null || !mounted) return;
+
+    final croppedSize = await File(croppedPath).length();
+    if (croppedSize > 5 * 1024 * 1024) {
+      _showMessage('Ảnh avatar không được vượt quá 5 MB.', error: true);
+      return;
+    }
+
+    setState(() => _uploadingAvatar = true);
+    try {
+      final updated = await _service.uploadAvatar(croppedPath, 'avatar.png');
+      if (!mounted) return;
+      setState(() {
+        _profile = updated;
+      });
+      _showMessage('Đã cập nhật ảnh đại diện.');
+    } on DioException catch (error) {
+      _showMessage(
+        _dioMessage(error) ?? 'Không thể cập nhật ảnh đại diện.',
+        error: true,
+      );
+    } catch (_) {
+      _showMessage('Không thể cập nhật ảnh đại diện.', error: true);
+    } finally {
+      if (mounted) setState(() => _uploadingAvatar = false);
+    }
+  }
+
+  Future<void> _confirmLogout() async {
     final confirmed = await showDialog<bool>(
       context: context,
-
-      builder: (context) => AlertDialog(
-        title: const Text('Gửi yêu cầu xác minh'),
-
-        content: const Text(
-          'Tải lên giấy phép kinh doanh để Admin kiểm tra và cấp tích xanh. Tin đã đăng vẫn hoạt động trong thời gian chờ duyệt.',
-        ),
-
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Đăng xuất'),
+        content: const Text('Bạn có chắc chắn muốn đăng xuất khỏi tài khoản?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Hủy'),
           ),
-
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Gửi'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+            child: const Text('Đăng xuất'),
           ),
         ],
       ),
     );
 
-    if (confirmed != true) {
-      return;
-    }
-    if (!mounted) return;
-
-    setState(() {
-      _submitting = true;
-    });
-
-    try {
-      final profile = await _service.submitVerification(
-        taxCode: taxCode,
-        filePath: filePath,
-        fileName: file.name,
-      );
-
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _profile = profile;
-      });
-
-      _showMessage('Đã gửi yêu cầu xác minh');
-    } on DioException catch (error) {
-      _showMessage(
-        _dioMessage(error) ?? 'Không thể gửi yêu cầu xác minh',
-        error: true,
-      );
-    } catch (error) {
-      _showMessage('Không thể gửi yêu cầu xác minh', error: true);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _submitting = false;
-        });
-      }
+    if (confirmed == true) {
+      widget.onLogout();
     }
   }
 
   // =====================================================
-  // ERROR
+  // MESSAGES
   // =====================================================
 
   String? _dioMessage(DioException error) {
     final data = error.response?.data;
-
     if (data is Map) {
       final message = data['message'];
-
-      if (message is List) {
-        return message.join(', ');
-      }
-
+      if (message is List) return message.join(', ');
       return message?.toString();
     }
-
     return null;
   }
 
   void _showMessage(String message, {bool error = false}) {
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-
           backgroundColor: error ? Colors.red.shade700 : null,
-
           content: Text(message),
         ),
       );
@@ -586,25 +513,39 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
 
     final isCompany = employerType == 'COMPANY';
     final status = _text(profile['verificationStatus']) ?? 'UNVERIFIED';
+    final phoneVerified = profile['phoneVerifiedAt'] != null;
     final personalVerified =
-        profile['phoneVerifiedAt'] != null &&
-        profile['identityVerifiedAt'] != null;
+        phoneVerified && profile['identityVerifiedAt'] != null;
+
     final displayName = isCompany
-        ? _text(profile['companyName']) ?? 'Doanh nghiệp / Cửa hàng'
-        : _text(profile['contactName']) ??
-              _text(profile['companyName']) ??
-              'Nhà tuyển dụng cá nhân';
-    final accountComplete = _hasAccountContact(profile, isCompany: isCompany);
-    final detailsComplete = _profileCompletion(profile, isCompany) == 100;
+        ? (_text(profile['companyName']) ?? 'Doanh nghiệp / Cửa hàng')
+        : (_text(profile['contactName']) ??
+        _text(profile['companyName']) ??
+        'Nhà tuyển dụng cá nhân');
+
+    final user = profile['user'];
+    final email = user is Map ? _text(user['email']) : null;
+    final phone = _text(profile['phone']);
+    final address = _text(profile['address']);
+    final taxCode = _text(profile['taxCode']);
+
+    final accountComplete = _hasAccountComplete(profile, isCompany: isCompany);
+    final companyDetailsComplete = _hasCompanyDetailsComplete(profile);
+    final brandingHasContent = _hasBrandingContent(profile);
+
     final verification = isCompany
         ? _verificationStatus(status)
         : (
-            personalVerified ? 'Đã xác thực' : 'Cần xác minh',
-            personalVerified
-                ? const Color(0xFF16A34A)
-                : const Color(0xFFF97316),
-            personalVerified ? Icons.verified_rounded : Icons.error_rounded,
-          );
+    personalVerified ? 'Đã xác minh' : 'Cần xác minh',
+    personalVerified
+        ? const Color(0xFF16A34A)
+        : const Color(0xFFF97316),
+    personalVerified
+        ? Icons.check_circle_rounded
+        : Icons.error_outline_rounded,
+    );
+
+    final canSwitchType = status != 'VERIFIED' && status != 'PENDING';
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -612,172 +553,424 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 30),
         children: [
+          // =================================================
+          // HEADER CARD + QUICK SUMMARY
+          // =================================================
           Container(
-            padding: const EdgeInsets.fromLTRB(18, 20, 18, 20),
+            padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 30,
-                  backgroundColor: const Color(0xFFF1F2F4),
-                  backgroundImage: _text(profile['logoUrl']) == null
-                      ? null
-                      : NetworkImage(_text(profile['logoUrl'])!),
-                  child: _text(profile['logoUrl']) == null
-                      ? Icon(
-                          isCompany
-                              ? Icons.business_outlined
-                              : Icons.person_outline,
-                          color: Colors.grey.shade500,
-                          size: 30,
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        displayName,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        isCompany
-                            ? 'Doanh nghiệp / Cửa hàng'
-                            : 'Cá nhân / Hộ gia đình',
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 12,
+                  offset: const Offset(0, 3),
                 ),
               ],
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Builder(
+                          builder: (context) {
+                            final avatarUrl = ApiConstants.resolveUrl(
+                              _text(profile['avatarUrl']),
+                            );
+                            return CircleAvatar(
+                              radius: 31,
+                              backgroundColor: const Color(0xFFF1F2F4),
+                              backgroundImage: avatarUrl != null
+                                  ? NetworkImage(avatarUrl)
+                                  : null,
+                              onBackgroundImageError:
+                              avatarUrl != null ? (_, _) {} : null,
+                              child: avatarUrl == null
+                                  ? Icon(
+                                isCompany
+                                    ? Icons.business_outlined
+                                    : Icons.person_outline,
+                                color: Colors.grey.shade500,
+                                size: 30,
+                              )
+                                  : null,
+                            );
+                          },
+                        ),
+                        Positioned(
+                          right: -4,
+                          bottom: -4,
+                          child: GestureDetector(
+                            onTap:
+                            _uploadingAvatar ? null : _pickAndUploadAvatar,
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: _primary,
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.15),
+                                    blurRadius: 6,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: _uploadingAvatar
+                                  ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                                  : const Icon(
+                                Icons.camera_alt_rounded,
+                                color: Colors.white,
+                                size: 16,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  displayName,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if ((isCompany && status == 'VERIFIED') ||
+                                  (!isCompany && personalVerified)) ...[
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.verified_rounded,
+                                  color: Color(0xFF2563EB),
+                                  size: 19,
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _primary.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  isCompany
+                                      ? 'Doanh nghiệp / Cửa hàng'
+                                      : 'Cá nhân / Hộ gia đình',
+                                  style: const TextStyle(
+                                    color: _primary,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              if (canSwitchType) ...[
+                                const SizedBox(width: 8),
+                                InkWell(
+                                  onTap: () =>
+                                      _confirmSwitchEmployerType(isCompany),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 2,
+                                    ),
+                                    child: Text(
+                                      'Đổi loại',
+                                      style: TextStyle(
+                                        color: Colors.grey.shade600,
+                                        fontSize: 11.5,
+                                        decoration: TextDecoration.underline,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (email != null ||
+                    phone != null ||
+                    address != null ||
+                    (isCompany && taxCode != null)) ...[
+                  const SizedBox(height: 14),
+                  Divider(height: 1, color: Colors.grey.shade200),
+                  const SizedBox(height: 12),
+                  if (email != null)
+                    _summaryInfoRow(Icons.email_outlined, email),
+                  if (phone != null)
+                    _summaryInfoRow(
+                      Icons.phone_outlined,
+                      phone,
+                      badgeText: phoneVerified ? 'Đã xác minh SĐT' : null,
+                    ),
+                  if (isCompany && taxCode != null)
+                    _summaryInfoRow(
+                      Icons.numbers_rounded,
+                      'MST: $taxCode',
+                    ),
+                  if (address != null)
+                    _summaryInfoRow(Icons.location_on_outlined, address),
+                ],
+              ],
+            ),
           ),
+
+          // =================================================
+          // STATUS NOTICE BANNERS (TAPPABLE)
+          // =================================================
           if (isCompany && status == 'PENDING') ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             _profileNotice(
               icon: Icons.schedule_rounded,
-              title: 'Tài khoản của bạn đang chờ duyệt',
+              title: 'Hồ sơ doanh nghiệp đang chờ duyệt',
               message:
-                  'Thông tin đăng ký công ty đang được kiểm tra. Bạn vẫn có thể sử dụng các chức năng khác trong thời gian chờ.',
+              'Thông tin pháp lý đang được Admin kiểm tra. Nhấn để xem chi tiết.',
               color: const Color(0xFFF59E0B),
+              onTap: _showCompanyVerification,
             ),
           ] else if (isCompany && status == 'REJECTED') ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             _profileNotice(
               icon: Icons.error_outline_rounded,
-              title: 'Hồ sơ cần được cập nhật',
+              title: 'Hồ sơ pháp lý cần cập nhật',
               message:
-                  _text(profile['rejectionReason']) ??
-                  'Vui lòng kiểm tra lại thông tin pháp lý và gửi yêu cầu xác minh mới.',
+              _text(profile['rejectionReason']) ??
+                  'Nhấn để kiểm tra lại thông tin pháp lý và gửi yêu cầu mới.',
               color: const Color(0xFFDC2626),
+              onTap: _showCompanyVerification,
+            ),
+          ] else if (isCompany && status == 'UNVERIFIED') ...[
+            const SizedBox(height: 14),
+            _profileNotice(
+              icon: Icons.verified_user_outlined,
+              title: 'Xác minh doanh nghiệp để nhận tích xanh',
+              message:
+              'Cập nhật mã số thuế và giấy phép kinh doanh để tăng uy tín với ứng viên.',
+              color: const Color(0xFF2563EB),
+              onTap: _showCompanyVerification,
             ),
           ] else if (!isCompany && !personalVerified) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             _profileNotice(
-              icon: Icons.info_outline_rounded,
+              icon: Icons.verified_user_outlined,
               title: 'Hoàn thiện xác minh cá nhân',
               message:
-                  'Xác minh số điện thoại và CCCD để tăng độ tin cậy cho hồ sơ tuyển dụng.',
+              'Nhấn để xác minh số điện thoại và CCCD nhằm tăng độ tin cậy.',
               color: const Color(0xFFF59E0B),
+              onTap: _handleIndividualVerification,
             ),
           ],
-          const SizedBox(height: 24),
-          _profileMenuGroup([
-            _profileMenuRow(
-              title: 'Thông tin tài khoản',
-              icon: Icons.person_outline_rounded,
-              status: accountComplete ? 'Đã cập nhật' : 'Cần bổ sung',
-              statusColor: accountComplete
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFFF97316),
-              onTap: () => _edit(_EmployerProfileSection.account),
-            ),
-            _profileMenuRow(
-              title: isCompany ? 'Thông tin công ty' : 'Thông tin cá nhân',
-              icon: isCompany ? Icons.business_outlined : Icons.badge_outlined,
-              status: detailsComplete ? 'Đã cập nhật' : 'Cần bổ sung',
-              statusColor: detailsComplete
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFFF97316),
-              onTap: () => _edit(_EmployerProfileSection.details),
-            ),
-            if (!isCompany)
+
+          const SizedBox(height: 20),
+
+          // =================================================
+          // MENU SECTIONS (NON-DUPLICATED)
+          // =================================================
+          if (isCompany)
+            _profileMenuGroup([
               _profileMenuRow(
-                title: 'Xác minh CCCD & số điện thoại',
-                icon: Icons.verified_user_outlined,
-                status: personalVerified ? 'Đã xác minh' : 'Cần xác minh',
-                statusColor: verification.$2,
-                onTap: _handleIndividualVerification,
+                title: 'Thông tin tài khoản',
+                subtitle: 'Email, người liên hệ & số điện thoại',
+                icon: Icons.person_outline_rounded,
+                statusText: accountComplete ? 'Đã cập nhật' : 'Cần bổ sung',
+                statusColor: accountComplete
+                    ? const Color(0xFF16A34A)
+                    : const Color(0xFFF97316),
+                statusIcon: accountComplete
+                    ? Icons.check_circle_rounded
+                    : Icons.error_outline_rounded,
+                onTap: () => _edit(_EmployerProfileSection.account),
               ),
-            _profileMenuRow(
-              title: isCompany ? 'Quảng bá thương hiệu' : 'Quảng bá hồ sơ',
-              icon: Icons.campaign_outlined,
-              status: 'Tùy chọn',
-              statusColor: const Color(0xFFF97316),
-              onTap: () => _edit(_EmployerProfileSection.branding),
-              last: !isCompany,
-            ),
-            if (isCompany)
+              _profileMenuRow(
+                title: 'Thông tin công ty',
+                subtitle: 'Tên công ty, MST, quy mô & trụ sở',
+                icon: Icons.business_outlined,
+                statusText:
+                companyDetailsComplete ? 'Đã cập nhật' : 'Cần bổ sung',
+                statusColor: companyDetailsComplete
+                    ? const Color(0xFF16A34A)
+                    : const Color(0xFFF97316),
+                statusIcon: companyDetailsComplete
+                    ? Icons.check_circle_rounded
+                    : Icons.error_outline_rounded,
+                onTap: () => _edit(_EmployerProfileSection.details),
+              ),
               _profileMenuRow(
                 title: 'Hồ sơ pháp lý',
+                subtitle: 'Tra cứu MST & giấy đăng ký kinh doanh',
                 icon: Icons.description_outlined,
-                status: verification.$1,
+                statusText: verification.$1,
                 statusColor: verification.$2,
+                statusIcon: verification.$3,
                 onTap: _showCompanyVerification,
+              ),
+              _profileMenuRow(
+                title: 'Giới thiệu & Thương hiệu',
+                subtitle: 'Website & mô tả doanh nghiệp',
+                icon: Icons.campaign_outlined,
+                statusText: brandingHasContent ? 'Đã cập nhật' : 'Tùy chọn',
+                statusColor: brandingHasContent
+                    ? const Color(0xFF16A34A)
+                    : const Color(0xFF64748B),
+                statusIcon: brandingHasContent
+                    ? Icons.check_circle_rounded
+                    : Icons.add_circle_outline_rounded,
+                onTap: () => _edit(_EmployerProfileSection.branding),
                 last: true,
               ),
-          ]),
+            ])
+          else
+            _profileMenuGroup([
+              _profileMenuRow(
+                title: 'Thông tin cá nhân & liên hệ',
+                subtitle: 'Họ tên, SĐT, địa chỉ & giới thiệu',
+                icon: Icons.person_outline_rounded,
+                statusText: accountComplete ? 'Đã cập nhật' : 'Cần bổ sung',
+                statusColor: accountComplete
+                    ? const Color(0xFF16A34A)
+                    : const Color(0xFFF97316),
+                statusIcon: accountComplete
+                    ? Icons.check_circle_rounded
+                    : Icons.error_outline_rounded,
+                onTap: () => _edit(_EmployerProfileSection.account),
+              ),
+              _profileMenuRow(
+                title: 'Xác minh CCCD & số điện thoại',
+                subtitle: personalVerified
+                    ? 'Tài khoản đã xác thực danh tính'
+                    : 'Xác thực OTP & eKYC CCCD',
+                icon: Icons.verified_user_outlined,
+                statusText: verification.$1,
+                statusColor: verification.$2,
+                statusIcon: verification.$3,
+                onTap: _handleIndividualVerification,
+                last: true,
+              ),
+            ]),
+
+          const SizedBox(height: 20),
+
+          // =================================================
+          // LOGOUT BUTTON
+          // =================================================
+          OutlinedButton.icon(
+            onPressed: _confirmLogout,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFFDC2626),
+              side: BorderSide(
+                color: const Color(0xFFDC2626).withValues(alpha: 0.35),
+              ),
+              backgroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 50),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            icon: const Icon(Icons.logout_rounded, size: 20),
+            label: const Text(
+              'Đăng xuất',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         ],
       ),
     );
   }
 
   // =====================================================
-  // ERROR VIEW
+  // UI HELPERS
   // =====================================================
+
+  Widget _summaryInfoRow(IconData icon, String text, {String? badgeText}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: Colors.grey.shade600),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+            ),
+          ),
+          if (badgeText != null) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFF16A34A).withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                badgeText,
+                style: const TextStyle(
+                  color: Color(0xFF16A34A),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _buildError() {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(30),
-
         child: Column(
           mainAxisSize: MainAxisSize.min,
-
           children: [
             const Icon(
               Icons.cloud_off_rounded,
-
               size: 48,
-
               color: Colors.redAccent,
             ),
-
             const SizedBox(height: 12),
-
             Text(_error!),
-
             const SizedBox(height: 14),
-
             OutlinedButton.icon(
               onPressed: _load,
-
               icon: const Icon(Icons.refresh_rounded),
-
               label: const Text('Thử lại'),
             ),
           ],
@@ -789,8 +982,8 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
   Widget _buildTypeSelection(Map<String, dynamic> profile) {
     final name =
         _text(profile['contactName']) ??
-        _text(profile['companyName']) ??
-        'tài khoản của bạn';
+            _text(profile['companyName']) ??
+            'tài khoản của bạn';
 
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -846,10 +1039,6 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     );
   }
 
-  // =====================================================
-  // UI HELPERS
-  // =====================================================
-
   Widget _profileAction({
     required String title,
     required String subtitle,
@@ -902,35 +1091,51 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     required String title,
     required String message,
     required Color color,
+    VoidCallback? onTap,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.09),
+    return Material(
+      color: color.withValues(alpha: 0.09),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: color),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: color,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      message,
+                      style: TextStyle(
+                        color: Colors.grey.shade700,
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  message,
-                  style: TextStyle(color: Colors.grey.shade700, height: 1.35),
-                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 6),
+                Icon(Icons.chevron_right_rounded, color: color),
               ],
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -943,7 +1148,7 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
         borderRadius: BorderRadius.circular(18),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 12,
             offset: const Offset(0, 3),
           ),
@@ -955,36 +1160,38 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
 
   Widget _profileMenuRow({
     required String title,
+    required String subtitle,
     required IconData icon,
-    required String status,
+    required String statusText,
     required Color statusColor,
+    required IconData statusIcon,
     required VoidCallback onTap,
     bool last = false,
   }) {
     return Column(
       children: [
         ListTile(
-          contentPadding: const EdgeInsets.symmetric(vertical: 5),
-          leading: Icon(icon, color: Colors.grey.shade500, size: 27),
+          contentPadding: const EdgeInsets.symmetric(vertical: 6),
+          leading: Icon(icon, color: Colors.grey.shade600, size: 26),
           title: Text(
             title,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
           ),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Tooltip(
-                message: status,
-                child: Icon(
-                  status == 'Đã xác minh' || status == 'Đã cập nhật'
-                      ? Icons.check_circle
-                      : Icons.error,
-                  color: statusColor,
-                  size: 19,
-                ),
+                message: statusText,
+                child: Icon(statusIcon, color: statusColor, size: 19),
               ),
-              const SizedBox(width: 12),
-              Icon(Icons.chevron_right, color: Colors.grey.shade500),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded, color: Colors.grey.shade500),
             ],
           ),
           onTap: onTap,
@@ -995,47 +1202,38 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
   }
 
   String? _text(dynamic value) {
-    if (value == null) {
-      return null;
-    }
-
+    if (value == null) return null;
     final text = value.toString().trim();
-
-    if (text.isEmpty) {
-      return null;
-    }
-
-    return text;
+    return text.isEmpty ? null : text;
   }
 
   (String, Color, IconData) _verificationStatus(String status) {
     switch (status) {
       case 'PENDING':
         return (
-          'Đang chờ xác minh',
-          const Color(0xFFF59E0B),
-          Icons.hourglass_top_rounded,
+        'Đang chờ xác minh',
+        const Color(0xFFF59E0B),
+        Icons.hourglass_top_rounded,
         );
-
       case 'VERIFIED':
-        return ('Đã xác minh', const Color(0xFF16A34A), Icons.verified_rounded);
-
+        return (
+        'Đã xác minh',
+        const Color(0xFF16A34A),
+        Icons.check_circle_rounded,
+        );
       case 'REJECTED':
-        return ('Bị từ chối', const Color(0xFFDC2626), Icons.cancel_outlined);
-
+        return (
+        'Bị từ chối',
+        const Color(0xFFDC2626),
+        Icons.cancel_rounded,
+        );
       default:
         return (
-          'Chưa xác minh',
-          const Color(0xFF64748B),
-          Icons.verified_user_outlined,
+        'Chưa xác minh',
+        const Color(0xFFF97316),
+        Icons.error_outline_rounded,
         );
     }
-  }
-
-  @override
-  void dispose() {
-    _phoneOtpController.dispose();
-    super.dispose();
   }
 }
 
@@ -1062,28 +1260,17 @@ class _EmployerProfileEditScreenState
   static const Color _primary = Color(0xFF5B2BBF);
 
   final EmployerProfileService _service = EmployerProfileService();
-
   final _formKey = GlobalKey<FormState>();
 
   late final TextEditingController _companyNameController;
-
   late final TextEditingController _contactNameController;
-
   late final TextEditingController _phoneController;
-
   late final TextEditingController _addressController;
-
   late final TextEditingController _descriptionController;
-
   late final TextEditingController _taxCodeController;
-
   late final TextEditingController _industryController;
-
   late final TextEditingController _companySizeController;
-
   late final TextEditingController _websiteController;
-
-  late final TextEditingController _logoUrlController;
 
   bool _saving = false;
 
@@ -1095,28 +1282,32 @@ class _EmployerProfileEditScreenState
     super.initState();
 
     _companyNameController = TextEditingController(text: _value('companyName'));
-
     _contactNameController = TextEditingController(
       text: _value('contactName').isNotEmpty
           ? _value('contactName')
-          : _value('companyName'),
+          : (!_isCompany ? _value('companyName') : ''),
     );
-
     _phoneController = TextEditingController(text: _value('phone'));
-
     _addressController = TextEditingController(text: _value('address'));
-
     _descriptionController = TextEditingController(text: _value('description'));
-
     _taxCodeController = TextEditingController(text: _value('taxCode'));
-
     _industryController = TextEditingController(text: _value('industry'));
-
     _companySizeController = TextEditingController(text: _value('companySize'));
-
     _websiteController = TextEditingController(text: _value('website'));
+  }
 
-    _logoUrlController = TextEditingController(text: _value('logoUrl'));
+  @override
+  void dispose() {
+    _companyNameController.dispose();
+    _contactNameController.dispose();
+    _phoneController.dispose();
+    _addressController.dispose();
+    _descriptionController.dispose();
+    _taxCodeController.dispose();
+    _industryController.dispose();
+    _companySizeController.dispose();
+    _websiteController.dispose();
+    super.dispose();
   }
 
   String _value(String key) {
@@ -1124,50 +1315,47 @@ class _EmployerProfileEditScreenState
   }
 
   Future<void> _save() async {
-    if (_saving) {
-      return;
-    }
+    if (_saving) return;
+    if (!_formKey.currentState!.validate()) return;
 
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
 
     try {
       final isAccount = widget.section == _EmployerProfileSection.account;
       final isDetails = widget.section == _EmployerProfileSection.details;
       final isBranding = widget.section == _EmployerProfileSection.branding;
-      await _service.updateProfile(
-        companyName: isAccount
-            ? (_isCompany ? null : _contactNameController.text)
-            : isDetails && _isCompany
-            ? _companyNameController.text
-            : null,
-        contactName: isAccount || (isDetails && _isCompany)
-            ? _contactNameController.text
-            : null,
-        phone: isAccount || (isDetails && _isCompany)
-            ? _phoneController.text
-            : null,
-        address: isDetails ? _addressController.text : null,
-        description: (isDetails && !_isCompany) || isBranding
-            ? _descriptionController.text
-            : null,
-        taxCode: isDetails && _isCompany ? _taxCodeController.text : null,
-        industry: isDetails && _isCompany ? _industryController.text : null,
-        companySize: isDetails && _isCompany
-            ? _companySizeController.text
-            : null,
-        website: isBranding ? _websiteController.text : null,
-        logoUrl: isBranding ? _logoUrlController.text : null,
-      );
 
-      if (!mounted) {
-        return;
+      if (_isCompany) {
+        if (isAccount) {
+          await _service.updateProfile(
+            contactName: _contactNameController.text.trim(),
+            phone: _phoneController.text.trim(),
+          );
+        } else if (isDetails) {
+          await _service.updateProfile(
+            companyName: _companyNameController.text.trim(),
+            taxCode: _taxCodeController.text.trim(),
+            companySize: _companySizeController.text.trim(),
+            address: _addressController.text.trim(),
+            industry: _industryController.text.trim(),
+          );
+        } else if (isBranding) {
+          await _service.updateProfile(
+            website: _websiteController.text.trim(),
+            description: _descriptionController.text.trim(),
+          );
+        }
+      } else {
+        // Cá nhân / Hộ gia đình: lưu gọn vào đúng các trường cá nhân, không ghi đè companyName
+        await _service.updateProfile(
+          contactName: _contactNameController.text.trim(),
+          phone: _phoneController.text.trim(),
+          address: _addressController.text.trim(),
+          description: _descriptionController.text.trim(),
+        );
       }
+
+      if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Cập nhật hồ sơ thành công')),
@@ -1175,17 +1363,12 @@ class _EmployerProfileEditScreenState
 
       Navigator.pop(context, true);
     } on DioException catch (error) {
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       final data = error.response?.data;
-
       String message = 'Không thể cập nhật hồ sơ';
-
       if (data is Map && data['message'] != null) {
         final raw = data['message'];
-
         message = raw is List ? raw.join(', ') : raw.toString();
       }
 
@@ -1194,9 +1377,7 @@ class _EmployerProfileEditScreenState
       ).showSnackBar(SnackBar(content: Text(message)));
     } finally {
       if (mounted) {
-        setState(() {
-          _saving = false;
-        });
+        setState(() => _saving = false);
       }
     }
   }
@@ -1207,14 +1388,18 @@ class _EmployerProfileEditScreenState
         widget.profile['verificationStatus']?.toString() ?? 'UNVERIFIED';
     final user = widget.profile['user'];
     final email = user is Map ? user['email']?.toString() ?? '' : '';
+
     final isAccount = widget.section == _EmployerProfileSection.account;
     final isDetails = widget.section == _EmployerProfileSection.details;
     final isBranding = widget.section == _EmployerProfileSection.branding;
-    final title = isAccount
+
+    final title = !_isCompany
+        ? 'Thông tin cá nhân & liên hệ'
+        : isAccount
         ? 'Thông tin tài khoản'
         : isBranding
-        ? (_isCompany ? 'Quảng bá thương hiệu' : 'Quảng bá hồ sơ')
-        : (_isCompany ? 'Thông tin công ty' : 'Thông tin cá nhân');
+        ? 'Giới thiệu & Thương hiệu'
+        : 'Thông tin công ty';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FB),
@@ -1243,7 +1428,7 @@ class _EmployerProfileEditScreenState
               ),
               const SizedBox(height: 13),
             ],
-            if (status == 'VERIFIED' && !isAccount && !isBranding) ...[
+            if (_isCompany && status == 'VERIFIED' && isDetails) ...[
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -1256,10 +1441,10 @@ class _EmployerProfileEditScreenState
               ),
               const SizedBox(height: 14),
             ],
-            if (isAccount) ...[
+            if (!_isCompany) ...[
               _field(
                 controller: _contactNameController,
-                label: _isCompany ? 'Họ và tên người liên hệ *' : 'Họ và tên *',
+                label: 'Họ và tên *',
                 icon: Icons.person_outline_rounded,
                 validator: _required,
               ),
@@ -1271,7 +1456,38 @@ class _EmployerProfileEditScreenState
                 keyboardType: TextInputType.phone,
                 validator: _phoneValidator,
               ),
-            ] else if (isDetails && _isCompany) ...[
+              const SizedBox(height: 13),
+              _field(
+                controller: _addressController,
+                label: 'Địa chỉ *',
+                icon: Icons.location_on_outlined,
+                validator: _required,
+              ),
+              const SizedBox(height: 13),
+              _field(
+                controller: _descriptionController,
+                label: 'Giới thiệu ngắn',
+                hint: 'Mô tả ngắn về bạn hoặc nhu cầu tuyển dụng...',
+                icon: Icons.description_outlined,
+                minLines: 4,
+                maxLines: 7,
+              ),
+            ] else if (isAccount) ...[
+              _field(
+                controller: _contactNameController,
+                label: 'Họ và tên người liên hệ *',
+                icon: Icons.person_outline_rounded,
+                validator: _required,
+              ),
+              const SizedBox(height: 13),
+              _field(
+                controller: _phoneController,
+                label: 'Số điện thoại *',
+                icon: Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
+                validator: _phoneValidator,
+              ),
+            ] else if (isDetails) ...[
               _field(
                 controller: _companyNameController,
                 label: 'Tên công ty / cửa hàng *',
@@ -1282,8 +1498,10 @@ class _EmployerProfileEditScreenState
               _field(
                 controller: _taxCodeController,
                 label: 'Mã số thuế *',
+                hint: 'Ví dụ: 0312345678 hoặc 0312345678-001',
                 icon: Icons.numbers_rounded,
-                validator: _required,
+                keyboardType: TextInputType.text,
+                validator: _taxCodeValidator,
               ),
               const SizedBox(height: 13),
               DropdownButtonFormField<String>(
@@ -1315,11 +1533,11 @@ class _EmployerProfileEditScreenState
                     '51-200 nhân viên',
                     'Trên 200 nhân viên',
                   ].map(
-                    (size) => DropdownMenuItem(value: size, child: Text(size)),
+                        (size) => DropdownMenuItem(value: size, child: Text(size)),
                   ),
                 ],
                 validator: (value) =>
-                    value == null ? 'Vui lòng chọn quy mô nhân sự' : null,
+                value == null ? 'Vui lòng chọn quy mô nhân sự' : null,
                 onChanged: (value) {
                   if (value != null) _companySizeController.text = value;
                 },
@@ -1337,45 +1555,38 @@ class _EmployerProfileEditScreenState
                 label: 'Lĩnh vực hoạt động',
                 icon: Icons.category_outlined,
               ),
-            ] else if (isDetails) ...[
-              _field(
-                controller: _addressController,
-                label: 'Địa chỉ *',
-                icon: Icons.location_on_outlined,
-                validator: _required,
-              ),
-              const SizedBox(height: 13),
-              _field(
-                controller: _descriptionController,
-                label: 'Giới thiệu',
-                icon: Icons.description_outlined,
-                minLines: 4,
-                maxLines: 7,
-              ),
             ] else if (isBranding) ...[
-              Text(
-                _isCompany ? 'Logo công ty' : 'Ảnh đại diện hồ sơ',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              if (_logoUrlController.text.isNotEmpty)
-                Center(
-                  child: CircleAvatar(
-                    radius: 42,
-                    backgroundImage: NetworkImage(_logoUrlController.text),
-                  ),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _primary.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              _field(
-                controller: _logoUrlController,
-                label: 'Đường dẫn logo / ảnh',
-                icon: Icons.image_outlined,
-                keyboardType: TextInputType.url,
-                validator: _websiteValidator,
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      color: _primary,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Để đổi logo công ty, hãy nhấn biểu tượng máy ảnh trên ảnh đại diện ở màn hình Hồ sơ.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.grey.shade700,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 13),
+              const SizedBox(height: 14),
               _field(
                 controller: _websiteController,
-                label: _isCompany ? 'Website công ty' : 'Website',
+                label: 'Website công ty',
                 icon: Icons.language_rounded,
                 keyboardType: TextInputType.url,
                 hint: 'https://example.com',
@@ -1384,9 +1595,7 @@ class _EmployerProfileEditScreenState
               const SizedBox(height: 13),
               _field(
                 controller: _descriptionController,
-                label: _isCompany
-                    ? 'Giới thiệu doanh nghiệp'
-                    : 'Giới thiệu hồ sơ',
+                label: 'Giới thiệu doanh nghiệp',
                 icon: Icons.description_outlined,
                 minLines: 5,
                 maxLines: 8,
@@ -1401,13 +1610,13 @@ class _EmployerProfileEditScreenState
               ),
               icon: _saving
                   ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
                   : const Icon(Icons.save_outlined),
               label: const Text('Lưu thông tin'),
             ),
@@ -1419,43 +1628,26 @@ class _EmployerProfileEditScreenState
 
   Widget _field({
     required TextEditingController controller,
-
     required String label,
-
     required IconData icon,
-
     String? hint,
-
     TextInputType? keyboardType,
-
     int minLines = 1,
-
     int maxLines = 1,
-
     String? Function(String?)? validator,
   }) {
     return TextFormField(
       controller: controller,
-
       keyboardType: keyboardType,
-
       minLines: minLines,
-
       maxLines: maxLines,
-
       validator: validator,
-
       decoration: InputDecoration(
         labelText: label,
-
         hintText: hint,
-
         prefixIcon: Icon(icon),
-
         filled: true,
-
         fillColor: Colors.white,
-
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
@@ -1465,7 +1657,6 @@ class _EmployerProfileEditScreenState
     if (value == null || value.trim().isEmpty) {
       return 'Không được để trống';
     }
-
     return null;
   }
 
@@ -1474,6 +1665,15 @@ class _EmployerProfileEditScreenState
     if (required != null) return required;
     if (!RegExp(r'^(?:0\d{9}|\+84\d{9})$').hasMatch(value!.trim())) {
       return 'Số điện thoại Việt Nam không hợp lệ';
+    }
+    return null;
+  }
+
+  String? _taxCodeValidator(String? value) {
+    final required = _required(value);
+    if (required != null) return required;
+    if (!RegExp(r'^\d{10}(?:-\d{3})?$').hasMatch(value!.trim())) {
+      return 'Mã số thuế gồm 10 chữ số (hoặc 10 chữ số kèm -XXX)';
     }
     return null;
   }
@@ -1489,215 +1689,472 @@ class _EmployerProfileEditScreenState
     }
     return null;
   }
-
-  @override
-  void dispose() {
-    _companyNameController.dispose();
-
-    _contactNameController.dispose();
-
-    _phoneController.dispose();
-
-    _addressController.dispose();
-
-    _descriptionController.dispose();
-
-    _taxCodeController.dispose();
-
-    _industryController.dispose();
-
-    _companySizeController.dispose();
-
-    _websiteController.dispose();
-
-    super.dispose();
-  }
 }
 
-class _EmployerLegalProfileScreen extends StatelessWidget {
-  const _EmployerLegalProfileScreen({
-    required this.status,
-    required this.rejectionReason,
-    required this.taxCode,
-    required this.licenseUploaded,
-    required this.onLookupTaxCode,
-    required this.onSubmit,
-    required this.onDownload,
-    required this.onEditCompanyDetails,
-  });
+// =========================================================
+// LEGAL PROFILE SCREEN (STATEFUL & REACTIVE)
+// =========================================================
 
-  final String status;
-  final String? rejectionReason;
-  final String? taxCode;
-  final bool licenseUploaded;
-  final Future<void> Function() onLookupTaxCode;
-  final Future<void> Function() onSubmit;
-  final Future<void> Function() onDownload;
-  final Future<void> Function() onEditCompanyDetails;
+class _EmployerLegalProfileScreen extends StatefulWidget {
+  const _EmployerLegalProfileScreen({required this.initialProfile});
 
-  bool get _canSubmit => status == 'UNVERIFIED' || status == 'REJECTED';
+  final Map<String, dynamic> initialProfile;
+
+  @override
+  State<_EmployerLegalProfileScreen> createState() =>
+      _EmployerLegalProfileScreenState();
+}
+
+class _EmployerLegalProfileScreenState
+    extends State<_EmployerLegalProfileScreen> {
+  final EmployerProfileService _service = EmployerProfileService();
+
+  late Map<String, dynamic> _profile;
+  bool _changed = false;
+  bool _lookingUpTax = false;
+  bool _submitting = false;
+  bool _downloadingLicense = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _profile = Map<String, dynamic>.from(widget.initialProfile);
+  }
+
+  String? _text(dynamic value) {
+    if (value == null) return null;
+    final text = value.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  String get _status => _text(_profile['verificationStatus']) ?? 'UNVERIFIED';
+  String? get _rejectionReason => _text(_profile['rejectionReason']);
+  String? get _taxCode => _text(_profile['taxCode']);
+  bool get _licenseUploaded => _text(_profile['businessLicense']) != null;
+  bool get _canSubmit => _status == 'UNVERIFIED' || _status == 'REJECTED';
+
+  Future<void> _reloadProfile() async {
+    try {
+      final latest = await _service.getProfile();
+      if (!mounted) return;
+      setState(() {
+        _profile = latest;
+      });
+    } catch (error) {
+      debugPrint('Reload legal profile failed: $error');
+    }
+  }
+
+  Future<void> _editCompanyDetails() async {
+    if (_status == 'PENDING') {
+      _showMessage(
+        'Hồ sơ đang chờ Admin xử lý; thông tin pháp lý công ty đang tạm khóa.',
+      );
+      return;
+    }
+
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _EmployerProfileEditScreen(
+          profile: _profile,
+          section: _EmployerProfileSection.details,
+        ),
+      ),
+    );
+
+    if (updated == true && mounted) {
+      _changed = true;
+      await _reloadProfile();
+    }
+  }
+
+  Future<void> _lookupTaxCode() async {
+    final code = _taxCode;
+    if (_lookingUpTax || code == null) return;
+
+    setState(() => _lookingUpTax = true);
+    try {
+      final result = await _service.lookupTaxCode(code);
+      _changed = true;
+      await _reloadProfile();
+      if (mounted) {
+        _showMessage(
+          result['message']?.toString() ?? 'Đã tra cứu mã số thuế.',
+          error: result['active'] != true,
+        );
+      }
+    } on DioException catch (error) {
+      if (mounted) {
+        _showMessage(
+          _dioMessage(error) ?? 'Không thể tra cứu mã số thuế.',
+          error: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _lookingUpTax = false);
+    }
+  }
+
+  Future<void> _downloadBusinessLicense() async {
+    if (_downloadingLicense) return;
+    setState(() => _downloadingLicense = true);
+    try {
+      final bytes = await _service.downloadBusinessLicense();
+      final storedName = _text(_profile['businessLicense']);
+      final storedExtension = storedName?.split('.').last.toLowerCase();
+      final extension =
+      const {'pdf', 'jpg', 'jpeg', 'png'}.contains(storedExtension)
+          ? storedExtension!
+          : 'pdf';
+      final mimeType = switch (extension) {
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        _ => 'application/pdf',
+      };
+      final savedPath = await FilePicker.saveFile(
+        dialogTitle: 'Lưu giấy phép kinh doanh',
+        fileName: 'giay-phep-kinh-doanh.$extension',
+        bytes: Uint8List.fromList(bytes),
+        mimeType: mimeType,
+        type: FileType.custom,
+        allowedExtensions: [extension],
+      );
+      if (savedPath != null && mounted) {
+        _showMessage('Đã lưu giấy phép kinh doanh.');
+      }
+    } on DioException catch (error) {
+      _showMessage(
+        _dioMessage(error) ?? 'Không thể tải giấy phép kinh doanh.',
+        error: true,
+      );
+    } on MissingPluginException catch (error) {
+      _showMessage(
+        error.message ?? 'Tính năng lưu tệp không khả dụng trên thiết bị này.',
+        error: true,
+      );
+    } on PlatformException catch (error) {
+      _showMessage(
+        error.message ?? 'Không thể lưu giấy phép kinh doanh.',
+        error: true,
+      );
+    } on StateError catch (error) {
+      _showMessage(error.message, error: true);
+    } finally {
+      if (mounted) setState(() => _downloadingLicense = false);
+    }
+  }
+
+  Future<void> _submitVerification() async {
+    if (_submitting) return;
+
+    final code = _taxCode;
+    if (code == null || code.isEmpty) {
+      _showMessage('Hãy cập nhật mã số thuế trước.', error: true);
+      return;
+    }
+
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+    );
+    if (file == null) return;
+
+    final filePath = file.path;
+    if (filePath == null) {
+      _showMessage('Không thể đọc giấy phép đã chọn.', error: true);
+      return;
+    }
+
+    final fileSize = file.lengthSync() ?? await file.length();
+    if (fileSize == null || fileSize > 5 * 1024 * 1024) {
+      _showMessage('Giấy phép phải nhỏ hơn hoặc bằng 5 MB.', error: true);
+      return;
+    }
+
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Gửi yêu cầu xác minh'),
+        content: const Text(
+          'Tải lên giấy phép kinh doanh để Admin kiểm tra và cấp tích xanh. Tin đã đăng vẫn hoạt động trong thời gian chờ duyệt.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Gửi'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _submitting = true);
+    try {
+      final updatedProfile = await _service.submitVerification(
+        taxCode: code,
+        filePath: filePath,
+        fileName: file.name,
+      );
+      if (!mounted) return;
+
+      setState(() {
+        _profile = updatedProfile;
+        _changed = true;
+      });
+      _showMessage('Đã gửi yêu cầu xác minh.');
+    } on DioException catch (error) {
+      _showMessage(
+        _dioMessage(error) ?? 'Không thể gửi yêu cầu xác minh.',
+        error: true,
+      );
+    } catch (_) {
+      _showMessage('Không thể gửi yêu cầu xác minh.', error: true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  String? _dioMessage(DioException error) {
+    final data = error.response?.data;
+    if (data is Map) {
+      final message = data['message'];
+      if (message is List) return message.join(', ');
+      return message?.toString();
+    }
+    return null;
+  }
+
+  void _showMessage(String message, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: error ? Colors.red.shade700 : null,
+          content: Text(message),
+        ),
+      );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final (label, color, icon) = switch (status) {
+    final (label, color, icon) = switch (_status) {
       'PENDING' => (
-        'Đang chờ Admin xác minh',
-        const Color(0xFFF59E0B),
-        Icons.schedule_rounded,
+      'Đang chờ Admin xác minh',
+      const Color(0xFFF59E0B),
+      Icons.schedule_rounded,
       ),
       'VERIFIED' => (
-        'Doanh nghiệp đã xác minh',
-        const Color(0xFF16A34A),
-        Icons.verified_rounded,
+      'Doanh nghiệp đã xác minh',
+      const Color(0xFF16A34A),
+      Icons.verified_rounded,
       ),
       'REJECTED' => (
-        'Cần cập nhật hồ sơ',
-        const Color(0xFFDC2626),
-        Icons.error_outline_rounded,
+      'Cần cập nhật hồ sơ',
+      const Color(0xFFDC2626),
+      Icons.error_outline_rounded,
       ),
       _ => ('Chưa xác minh', const Color(0xFFF97316), Icons.shield_outlined),
     };
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF7F7FA),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        title: const Text('Hồ sơ pháp lý'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Text(
-            'Hoàn tất xác minh doanh nghiệp để tăng độ tin cậy cho tin tuyển dụng.',
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(16),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_changed);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF7F7FA),
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
+          title: const Text('Hồ sơ pháp lý'),
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(
+              'Hoàn tất xác minh doanh nghiệp để tăng độ tin cậy cho tin tuyển dụng.',
+              style: Theme.of(context).textTheme.bodyLarge,
             ),
-            child: Row(
-              children: [
-                Icon(icon, color: color),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: color,
-                          fontWeight: FontWeight.w700,
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: [
+                  Icon(icon, color: color),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      if (status == 'REJECTED' && rejectionReason != null) ...[
-                        const SizedBox(height: 5),
-                        Text(rejectionReason!),
+                        if (_status == 'REJECTED' &&
+                            _rejectionReason != null) ...[
+                          const SizedBox(height: 5),
+                          Text(_rejectionReason!),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'Mã số thuế',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.grey.shade300),
-            ),
-            child: Row(
-              children: [
-                Expanded(child: Text(taxCode ?? 'Chưa cập nhật mã số thuế')),
-                TextButton(
-                  onPressed: () async {
-                    if (taxCode == null) {
-                      await onEditCompanyDetails();
-                    } else {
-                      Navigator.pop(context);
-                      await onLookupTaxCode();
-                    }
-                  },
-                  child: Text(taxCode == null ? 'Cập nhật' : 'Tra cứu'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'Giấy đăng ký kinh doanh',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.grey.shade300),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  licenseUploaded
-                      ? 'Đã tải giấy phép lên. Bạn có thể tải xuống hoặc gửi bản cập nhật.'
-                      : 'Tải lên giấy phép kinh doanh để Admin kiểm tra hồ sơ công ty.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey.shade700, height: 1.4),
-                ),
-                const SizedBox(height: 12),
-                if (licenseUploaded)
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(context);
-                      await onDownload();
-                    },
-                    icon: const Icon(Icons.download_outlined),
-                    label: const Text('Tải hồ sơ đã gửi'),
-                  ),
-                if (_canSubmit)
-                  FilledButton.icon(
-                    onPressed: taxCode == null
-                        ? null
-                        : () async {
-                            Navigator.pop(context);
-                            await onSubmit();
-                          },
-                    icon: const Icon(Icons.upload_file_outlined),
-                    label: Text(
-                      licenseUploaded ? 'Gửi lại hồ sơ' : 'Chọn giấy phép',
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
-          if (taxCode == null && _canSubmit) ...[
-            const SizedBox(height: 10),
-            Text(
-              'Cần có mã số thuế trước khi gửi giấy phép.',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
-              textAlign: TextAlign.center,
-            ),
-          ],
-          const SizedBox(height: 22),
-          if (status == 'PENDING')
+            const SizedBox(height: 24),
             const Text(
-              'Tin tuyển dụng hiện tại vẫn hoạt động trong thời gian chờ duyệt.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFF64748B)),
+              'Mã số thuế',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
-        ],
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _taxCode ?? 'Chưa cập nhật mã số thuế',
+                      style: TextStyle(
+                        fontWeight: _taxCode != null
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: _taxCode != null
+                            ? Colors.black87
+                            : Colors.grey.shade600,
+                      ),
+                    ),
+                  ),
+                  if (_taxCode != null && _status != 'PENDING')
+                    TextButton(
+                      onPressed: _editCompanyDetails,
+                      child: const Text('Sửa'),
+                    ),
+                  TextButton(
+                    onPressed: _lookingUpTax
+                        ? null
+                        : (_taxCode == null
+                        ? _editCompanyDetails
+                        : _lookupTaxCode),
+                    child: _lookingUpTax
+                        ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                        : Text(_taxCode == null ? 'Cập nhật' : 'Tra cứu'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'Giấy đăng ký kinh doanh',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    _licenseUploaded
+                        ? 'Đã tải giấy phép lên. Bạn có thể tải xuống hoặc gửi bản cập nhật.'
+                        : 'Tải lên giấy phép kinh doanh (PDF, JPG, PNG tối đa 5 MB) để Admin kiểm tra.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey.shade700, height: 1.4),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      if (_licenseUploaded)
+                        OutlinedButton.icon(
+                          onPressed: _downloadingLicense
+                              ? null
+                              : _downloadBusinessLicense,
+                          icon: _downloadingLicense
+                              ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                            ),
+                          )
+                              : const Icon(Icons.download_outlined),
+                          label: const Text('Tải hồ sơ đã gửi'),
+                        ),
+                      if (_canSubmit)
+                        FilledButton.icon(
+                          onPressed: (_taxCode == null || _submitting)
+                              ? null
+                              : _submitVerification,
+                          icon: _submitting
+                              ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                              : const Icon(Icons.upload_file_outlined),
+                          label: Text(
+                            _licenseUploaded
+                                ? 'Gửi lại hồ sơ'
+                                : 'Chọn giấy phép',
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (_taxCode == null && _canSubmit) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Cần cập nhật mã số thuế trước khi tải lên giấy phép.',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                textAlign: TextAlign.center,
+              ),
+            ],
+            const SizedBox(height: 22),
+            if (_status == 'PENDING')
+              const Text(
+                'Tin tuyển dụng hiện tại vẫn hoạt động trong thời gian chờ duyệt.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF64748B)),
+              ),
+          ],
+        ),
       ),
     );
   }

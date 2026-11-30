@@ -3,7 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { JobsService } from './jobs.service.js';
 
-describe('JobsService paid active slots', () => {
+describe('JobsService verification-based active job slots', () => {
   let service: JobsService;
   let moduleRef: TestingModule;
   let prisma: {
@@ -16,7 +16,6 @@ describe('JobsService paid active slots', () => {
       count: jest.Mock;
       update: jest.Mock;
     };
-    employerEntitlement: { aggregate: jest.Mock };
   };
 
   beforeEach(async () => {
@@ -30,11 +29,6 @@ describe('JobsService paid active slots', () => {
         }),
         count: jest.fn(),
         update: jest.fn().mockResolvedValue({ id: 'job-1', status: 'PUBLISHED' }),
-      },
-      employerEntitlement: {
-        aggregate: jest.fn().mockResolvedValue({
-          _sum: { grantedQuantity: null },
-        }),
       },
     };
     prisma = {
@@ -65,7 +59,7 @@ describe('JobsService paid active slots', () => {
     await moduleRef.close();
   });
 
-  it('preserves the current verification-based limit when no paid slots exist', async () => {
+  it('blocks publishing when verified company reaches 10 active jobs', async () => {
     tx.job.count.mockResolvedValue(10);
 
     await expect(service.publishJob('user-1', 'job-1')).rejects.toBeInstanceOf(
@@ -74,11 +68,8 @@ describe('JobsService paid active slots', () => {
     expect(tx.job.update).not.toHaveBeenCalled();
   });
 
-  it('allows the configured number of additional active job slots', async () => {
-    tx.job.count.mockResolvedValue(10);
-    tx.employerEntitlement.aggregate.mockResolvedValue({
-      _sum: { grantedQuantity: 2 },
-    });
+  it('allows publishing when below the verification-based active job limit', async () => {
+    tx.job.count.mockResolvedValue(9);
 
     await expect(service.publishJob('user-1', 'job-1')).resolves.toMatchObject({
       status: 'PUBLISHED',
@@ -97,8 +88,6 @@ describe('JobsService job requirements', () => {
     startTime: new Date('1970-01-01T08:00:00.000Z'),
     endTime: new Date('1970-01-01T17:00:00.000Z'),
     workDays: ['MONDAY'],
-    urgent: false,
-    urgentUntil: null,
     deadline: null,
   };
   let service: JobsService;

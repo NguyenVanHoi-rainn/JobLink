@@ -19,19 +19,15 @@ class Job {
   final String? categoryId;
   final DateTime? createdAt;
 
-  final bool urgent;
-  final DateTime? urgentUntil;
-
   final bool cvRequired;
   final DateTime? deadline;
   final String? status;
 
   final String? employerId;
   final String? employerName;
-  final String? employerLogoUrl;
+  final String? employerAvatarUrl;
   final String? employerType;
   final String? employerVerificationLabel;
-  final bool employerIsVip;
   final String? categoryName;
 
   final bool employerVerified;
@@ -39,9 +35,6 @@ class Job {
 
   final List<String> skills;
 
-  // =======================================================
-  // CÁC TRƯỜNG MỚI BỔ SUNG (theo yêu cầu dữ liệu tối thiểu)
-  // =======================================================
   final String? workType; // PART_TIME, FULL_TIME, TEMPORARY, INTERNSHIP
   final bool? flexibleSchedule; // Cho phép tự chọn ca làm việc linh hoạt
   final String? payoutFrequency; // AFTER_SHIFT, WEEKLY, MONTHLY
@@ -67,23 +60,18 @@ class Job {
     this.workDays = const [],
     this.categoryId,
     this.createdAt,
-    this.urgent = false,
-    this.urgentUntil,
     this.cvRequired = false,
     this.deadline,
     this.status,
     this.employerId,
     this.employerName,
-    this.employerLogoUrl,
+    this.employerAvatarUrl,
     this.employerType,
     this.employerVerificationLabel,
-    this.employerIsVip = false,
     this.categoryName,
     this.employerVerified = false,
     this.applicationCount = 0,
     this.skills = const [],
-
-    // Các trường mới
     this.workType,
     this.flexibleSchedule,
     this.payoutFrequency,
@@ -101,19 +89,15 @@ class Job {
     final employer = json['employer'];
 
     String? employerName;
-    String? employerLogoUrl;
+    String? employerAvatarUrl;
     String? employerType;
     String? employerVerificationLabel;
-    bool employerIsVip = false;
 
     if (employer is Map) {
       employerName = employer['companyName']?.toString();
-
-      employerLogoUrl = employer['logoUrl']?.toString();
+      employerAvatarUrl = employer['avatarUrl']?.toString();
       employerType = employer['employerType']?.toString();
-      employerVerificationLabel =
-          employer['verificationLabel']?.toString();
-      employerIsVip = employer['isVip'] == true;
+      employerVerificationLabel = employer['verificationLabel']?.toString();
     }
 
     // =====================================================
@@ -125,7 +109,7 @@ class Job {
     String? categoryName;
     final categoryId =
         json['categoryId']?.toString() ??
-        (category is Map ? category['id']?.toString() : null);
+            (category is Map ? category['id']?.toString() : null);
 
     if (category is Map) {
       categoryName = category['name']?.toString();
@@ -182,8 +166,6 @@ class Job {
     // =====================================================
 
     final deadline = _parseDateTime(json['deadline']);
-
-    final urgentUntil = _parseDateTime(json['urgentUntil']);
     final createdAt = _parseDateTime(json['createdAt']);
 
     // =====================================================
@@ -193,9 +175,8 @@ class Job {
     bool employerVerified = false;
 
     if (employer is Map) {
-      employerVerified = employerIsVip ||
-          (employerType == 'COMPANY' &&
-              employer['verificationStatus']?.toString() == 'VERIFIED');
+      employerVerified = employerType == 'COMPANY' &&
+          employer['verificationStatus']?.toString() == 'VERIFIED';
     }
 
     int applicationCount = 0;
@@ -203,85 +184,42 @@ class Job {
     final rawCount = json['_count'];
 
     if (rawCount is Map) {
-      applicationCount =
-          _toInt(
-            rawCount['applications'],
-          ) ??
-              0;
+      applicationCount = _toInt(rawCount['applications']) ?? 0;
     } else {
-      applicationCount =
-          _toInt(
-            json['applicationCount'],
-          ) ??
-              0;
+      applicationCount = _toInt(json['applicationCount']) ?? 0;
     }
+
     return Job(
       id: json['id']?.toString() ?? '',
-
       title: json['title']?.toString() ?? 'Công việc',
-
       description: json['description']?.toString(),
       requirements: json['requirements']?.toString(),
-
       salary: _toDouble(json['salary']),
-
       salaryType: json['salaryType']?.toString(),
-
       location: json['location']?.toString(),
-
       latitude: _toDouble(json['latitude']),
-
       longitude: _toDouble(json['longitude']),
-
       distanceKm: _toDouble(json['distanceKm']),
-
       shiftType: json['shiftType']?.toString(),
-
       startTime: _parseClockTime(json['startTime']),
-
       endTime: _parseClockTime(json['endTime']),
-
       workDays: workDays,
-
       categoryId: categoryId,
-
       createdAt: createdAt,
-
-      urgent: json['urgent'] == true,
-
-      urgentUntil: urgentUntil,
-
       cvRequired: json['cvRequired'] == true,
-
       deadline: deadline,
-
       status: json['status']?.toString(),
-
-      employerId: json['employerId']?.toString(),
+      employerId: json['employerId']?.toString() ??
+          (employer is Map ? employer['id']?.toString() : null),
       employerName:
-          employerName ?? json['companyName']?.toString() ?? 'Nhà tuyển dụng',
-
-      employerVerified:
-      employerVerified,
-
+      employerName ?? json['companyName']?.toString() ?? 'Nhà tuyển dụng',
+      employerVerified: employerVerified,
       employerType: employerType,
-
       employerVerificationLabel: employerVerificationLabel,
-
-      employerIsVip: employerIsVip,
-
-      applicationCount:
-      applicationCount,
-
-      employerLogoUrl: employerLogoUrl,
-
+      applicationCount: applicationCount,
+      employerAvatarUrl: employerAvatarUrl,
       categoryName: categoryName,
-
       skills: skills,
-
-      // =======================================================
-      // CÁC TRƯỜNG MỚI BỔ SUNG
-      // =======================================================
       workType: json['workType']?.toString(),
       flexibleSchedule: json['flexibleSchedule'] == true,
       payoutFrequency: json['payoutFrequency']?.toString(),
@@ -290,22 +228,6 @@ class Job {
       experienceLevel: json['experienceLevel']?.toString(),
       benefits: json['benefits']?.toString(),
     );
-  }
-
-  // =====================================================
-  // URGENT
-  // =====================================================
-
-  bool get isUrgent {
-    if (!urgent) {
-      return false;
-    }
-
-    if (urgentUntil == null) {
-      return true;
-    }
-
-    return urgentUntil!.isAfter(DateTime.now());
   }
 
   // =====================================================
@@ -449,22 +371,6 @@ class Job {
   }
 
   // =====================================================
-  // URGENT UNTIL
-  // =====================================================
-
-  String get urgentUntilText {
-    if (urgentUntil == null) {
-      return 'Không giới hạn';
-    }
-
-    final local = urgentUntil!.toLocal();
-
-    return '${local.day.toString().padLeft(2, '0')}/'
-        '${local.month.toString().padLeft(2, '0')}/'
-        '${local.year}';
-  }
-
-  // =====================================================
   // DISTANCE
   // =====================================================
 
@@ -477,27 +383,72 @@ class Job {
   }
 
   String get locationDistanceText {
-    final cleanLocation =
-    location?.trim();
+    final cleanLocation = location?.trim();
 
     if (distanceKm != null) {
-      final distance =
-          '${distanceKm!.toStringAsFixed(1)} km';
+      final distance = '${distanceKm!.toStringAsFixed(1)} km';
 
-      if (cleanLocation != null &&
-          cleanLocation.isNotEmpty) {
+      if (cleanLocation != null && cleanLocation.isNotEmpty) {
         return '$cleanLocation • $distance';
       }
 
       return distance;
     }
 
-    if (cleanLocation != null &&
-        cleanLocation.isNotEmpty) {
+    if (cleanLocation != null && cleanLocation.isNotEmpty) {
       return cleanLocation;
     }
 
     return 'Chưa cập nhật địa điểm';
+  }
+
+  String? get formattedDistanceKm {
+    if (distanceKm == null) return null;
+    return '${distanceKm!.toStringAsFixed(1)} km';
+  }
+
+  Job copyWith({
+    double? distanceKm,
+    int? applicationCount,
+    String? status,
+  }) {
+    return Job(
+      id: id,
+      title: title,
+      description: description,
+      requirements: requirements,
+      salary: salary,
+      salaryType: salaryType,
+      location: location,
+      latitude: latitude,
+      longitude: longitude,
+      distanceKm: distanceKm ?? this.distanceKm,
+      shiftType: shiftType,
+      startTime: startTime,
+      endTime: endTime,
+      workDays: workDays,
+      categoryId: categoryId,
+      createdAt: createdAt,
+      cvRequired: cvRequired,
+      deadline: deadline,
+      status: status ?? this.status,
+      employerId: employerId,
+      employerName: employerName,
+      employerAvatarUrl: employerAvatarUrl,
+      employerType: employerType,
+      employerVerificationLabel: employerVerificationLabel,
+      categoryName: categoryName,
+      employerVerified: employerVerified,
+      applicationCount: applicationCount ?? this.applicationCount,
+      skills: skills,
+      workType: workType,
+      flexibleSchedule: flexibleSchedule,
+      payoutFrequency: payoutFrequency,
+      contactPerson: contactPerson,
+      contactPhone: contactPhone,
+      experienceLevel: experienceLevel,
+      benefits: benefits,
+    );
   }
 
   String get postedAgoText {
@@ -518,9 +469,7 @@ class Job {
   }
 
   String get cvText {
-    return cvRequired
-        ? 'Yêu cầu CV'
-        : 'Không bắt buộc CV';
+    return cvRequired ? 'Yêu cầu CV' : 'Không bắt buộc CV';
   }
 
   String get applicationCountText {
@@ -555,9 +504,7 @@ class Job {
     return double.tryParse(value.toString());
   }
 
-  static int? _toInt(
-      dynamic value,
-      ) {
+  static int? _toInt(dynamic value) {
     if (value == null) {
       return null;
     }
@@ -570,9 +517,7 @@ class Job {
       return value.toInt();
     }
 
-    return int.tryParse(
-      value.toString(),
-    );
+    return int.tryParse(value.toString());
   }
 
   static DateTime? _parseDateTime(dynamic value) {
@@ -600,29 +545,21 @@ class Job {
       return null;
     }
 
-    // Prisma @db.Time có thể được serialize
-    // thành dạng ISO:
-    // 1970-01-01T08:30:00.000Z
     final parsed = DateTime.tryParse(text);
 
     if (parsed != null) {
       final utc = parsed.toUtc();
 
       final hour = utc.hour.toString().padLeft(2, '0');
-
       final minute = utc.minute.toString().padLeft(2, '0');
 
       return '$hour:$minute';
     }
 
-    // Hoặc backend trả:
-    // 08:30
-    // 08:30:00
     final parts = text.split(':');
 
     if (parts.length >= 2) {
       final hour = int.tryParse(parts[0]);
-
       final minute = int.tryParse(parts[1]);
 
       if (hour != null &&
@@ -706,6 +643,7 @@ class JobRecommendation {
 
     if (rawJob is Map) {
       jobJson = Map<String, dynamic>.from(rawJob);
+      jobJson['distanceKm'] ??= json['distanceKm'];
     } else {
       jobJson = Map<String, dynamic>.from(json);
     }
@@ -724,9 +662,7 @@ class JobRecommendation {
 
     return JobRecommendation(
       job: Job.fromJson(jobJson),
-
       score: Job._toDouble(json['score']) ?? 0,
-
       reasons: reasons,
     );
   }

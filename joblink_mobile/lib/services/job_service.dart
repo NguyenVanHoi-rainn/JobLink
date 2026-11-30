@@ -32,9 +32,6 @@ class JobService {
 
   // =====================================================
   // GET JOBS
-  //
-  // Dùng cho Home:
-  // final jobs = await service.getJobs();
   // =====================================================
 
   Future<List<Job>> getJobs({
@@ -49,7 +46,6 @@ class JobService {
     List<String>? workDays,
     List<String>? skillIds,
     bool? cvRequired,
-    bool? urgent,
     double? latitude,
     double? longitude,
     double? maxDistanceKm,
@@ -69,7 +65,6 @@ class JobService {
       workDays: workDays,
       skillIds: skillIds,
       cvRequired: cvRequired,
-      urgent: urgent,
       latitude: latitude,
       longitude: longitude,
       maxDistanceKm: maxDistanceKm,
@@ -83,15 +78,6 @@ class JobService {
 
   // =====================================================
   // SEARCH JOBS
-  //
-  // Dùng cho màn Search:
-  //
-  // final result = await service.searchJobs(...);
-  //
-  // result.items
-  // result.total
-  // result.page
-  // result.totalPages
   // =====================================================
 
   Future<JobSearchResult> searchJobs({
@@ -103,46 +89,26 @@ class JobService {
     String? location,
     String? employerType,
     String? shiftType,
-
-    // Nullable để tương thích WorkerHome hiện tại.
     List<String>? workDays,
     List<String>? skillIds,
-
     bool? cvRequired,
-    bool? urgent,
-
     double? latitude,
     double? longitude,
     double? maxDistanceKm,
-
     String sort = 'NEWEST',
-
     int page = 1,
     int limit = 20,
   }) async {
     final query = <String, dynamic>{'page': page, 'limit': limit, 'sort': sort};
 
-    // ===================================================
-    // KEYWORD
-    // ===================================================
-
     final cleanKeyword = keyword?.trim();
-
     if (cleanKeyword != null && cleanKeyword.isNotEmpty) {
       query['keyword'] = cleanKeyword;
     }
 
-    // ===================================================
-    // CATEGORY
-    // ===================================================
-
     if (categoryId != null && categoryId.isNotEmpty) {
       query['categoryId'] = categoryId;
     }
-
-    // ===================================================
-    // SALARY
-    // ===================================================
 
     if (minSalary != null) {
       query['minSalary'] = minSalary;
@@ -156,12 +122,7 @@ class JobService {
       query['salaryType'] = salaryType;
     }
 
-    // ===================================================
-    // LOCATION TEXT
-    // ===================================================
-
     final cleanLocation = location?.trim();
-
     if (cleanLocation != null && cleanLocation.isNotEmpty) {
       query['location'] = cleanLocation;
     }
@@ -170,77 +131,36 @@ class JobService {
       query['employerType'] = employerType;
     }
 
-    // ===================================================
-    // SHIFT
-    // ===================================================
-
     if (shiftType != null && shiftType.isNotEmpty) {
       query['shiftType'] = shiftType;
     }
 
-    // ===================================================
-    // WORK DAYS
-    // ===================================================
-
     final cleanWorkDays =
         workDays?.where((item) => item.trim().isNotEmpty).toList() ??
-        <String>[];
-
+            <String>[];
     if (cleanWorkDays.isNotEmpty) {
       query['workDays'] = cleanWorkDays.join(',');
     }
 
-    // ===================================================
-    // SKILLS
-    // ===================================================
-
     final cleanSkillIds =
         skillIds?.where((item) => item.trim().isNotEmpty).toList() ??
-        <String>[];
-
+            <String>[];
     if (cleanSkillIds.isNotEmpty) {
       query['skillIds'] = cleanSkillIds.join(',');
     }
-
-    // ===================================================
-    // CV
-    // ===================================================
 
     if (cvRequired != null) {
       query['cvRequired'] = cvRequired;
     }
 
-    // ===================================================
-    // URGENT
-    // ===================================================
-
-    if (urgent != null) {
-      query['urgent'] = urgent;
-    }
-
-    // ===================================================
-    // COORDINATES
-    //
-    // Chỉ gửi khi đủ cả 2.
-    // ===================================================
-
     if (latitude != null && longitude != null) {
       query['latitude'] = latitude;
-
       query['longitude'] = longitude;
     }
-
-    // ===================================================
-    // DISTANCE
-    // ===================================================
 
     if (maxDistanceKm != null) {
       query['maxDistanceKm'] = maxDistanceKm;
     }
-
-    // ===================================================
-    // REQUEST
-    // ===================================================
 
     final response = await _dio.get(
       '/jobs',
@@ -256,7 +176,7 @@ class JobService {
   }
 
   // =====================================================
-  // CATEGORIES
+  // CATEGORIES & SKILLS
   // =====================================================
 
   Future<List<Map<String, dynamic>>> getCategories() async {
@@ -268,14 +188,10 @@ class JobService {
     );
 
     return list
-        .whereType<Map>()
+        .whereType()
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
   }
-
-  // =====================================================
-  // SKILLS
-  // =====================================================
 
   Future<List<Map<String, dynamic>>> getSkills() async {
     final response = await _dio.get('/jobs/meta/skills');
@@ -286,7 +202,7 @@ class JobService {
     );
 
     return list
-        .whereType<Map>()
+        .whereType()
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
   }
@@ -295,8 +211,20 @@ class JobService {
   // AI RECOMMENDATIONS
   // =====================================================
 
-  Future<List<JobRecommendation>> getRecommendations() async {
-    final response = await _dio.get('/workers/me/recommendations/jobs');
+  Future<List<JobRecommendation>> getRecommendations({
+    double? latitude,
+    double? longitude,
+  }) async {
+    final query = <String, dynamic>{};
+    if (latitude != null && longitude != null) {
+      query['latitude'] = latitude;
+      query['longitude'] = longitude;
+    }
+
+    final response = await _dio.get(
+      '/workers/me/recommendations/jobs',
+      queryParameters: query.isEmpty ? null : query,
+    );
 
     final list = _extractList(
       response.data,
@@ -304,10 +232,10 @@ class JobService {
     );
 
     return list
-        .whereType<Map>()
+        .whereType()
         .map(
           (item) => JobRecommendation.fromJson(Map<String, dynamic>.from(item)),
-        )
+    )
         .where((item) => item.job.id.isNotEmpty)
         .toList();
   }
@@ -325,7 +253,7 @@ class JobService {
     );
 
     return list
-        .whereType<Map>()
+        .whereType()
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
   }
@@ -366,17 +294,20 @@ class JobService {
     );
 
     return list
-        .whereType<Map>()
+        .whereType()
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
   }
 
   // =====================================================
-  // APPLICATION CHECK
+  // APPLICATION CHECK & APPLY
   // =====================================================
 
   Future<bool> hasApplied(String jobId) async {
-    final response = await _dio.get('/applications/me');
+    final response = await _dio.get(
+      '/applications/me',
+      queryParameters: const {'limit': 100},
+    );
 
     final list = _extractList(
       response.data,
@@ -384,24 +315,18 @@ class JobService {
     );
 
     for (final item in list) {
-      if (item is! Map) {
-        continue;
-      }
+      if (item is! Map) continue;
 
       final application = Map<String, dynamic>.from(item);
-
       final directJobId = application['jobId']?.toString();
 
       String? nestedJobId;
-
       final rawJob = application['job'];
-
       if (rawJob is Map) {
         nestedJobId = rawJob['id']?.toString();
       }
 
       final status = application['status']?.toString();
-
       final sameJob = directJobId == jobId || nestedJobId == jobId;
 
       if (sameJob && status != 'WITHDRAWN') {
@@ -411,10 +336,6 @@ class JobService {
 
     return false;
   }
-
-  // =====================================================
-  // APPLY JOB
-  // =====================================================
 
   Future<void> applyToJob({
     required String jobId,
@@ -428,7 +349,6 @@ class JobService {
     }
 
     final cleanNote = note?.trim();
-
     if (cleanNote != null && cleanNote.isNotEmpty) {
       data['note'] = cleanNote;
     }
@@ -436,47 +356,23 @@ class JobService {
     await _dio.post('/jobs/$jobId/apply', data: data);
   }
 
-
-
   // =====================================================
   // PARSE SEARCH RESULT
   // =====================================================
 
   JobSearchResult _parseSearchResult(
-    dynamic raw, {
-    required int fallbackPage,
-    required int fallbackLimit,
-  }) {
-    // Backend bình thường trả:
-    //
-    // {
-    //   page,
-    //   limit,
-    //   total,
-    //   totalPages,
-    //   items: [...]
-    // }
-
+      dynamic raw, {
+        required int fallbackPage,
+        required int fallbackLimit,
+      }) {
     dynamic data = raw;
 
-    // Hỗ trợ trường hợp:
-    // {
-    //   data: {
-    //     page,
-    //     items...
-    //   }
-    // }
     if (data is Map && data['data'] is Map) {
       final nested = data['data'] as Map;
-
       if (nested.containsKey('items') || nested.containsKey('jobs')) {
         data = nested;
       }
     }
-
-    // ===================================================
-    // MAP RESPONSE
-    // ===================================================
 
     if (data is Map) {
       final list = _extractList(
@@ -485,20 +381,17 @@ class JobService {
       );
 
       final items = list
-          .whereType<Map>()
+          .whereType()
           .map((item) => Job.fromJson(Map<String, dynamic>.from(item)))
           .where((job) => job.id.isNotEmpty)
           .toList();
 
       final page = _toInt(data['page']) ?? fallbackPage;
-
       final limit = _toInt(data['limit']) ?? fallbackLimit;
-
       final total = _toInt(data['total']) ?? items.length;
-
       final totalPages =
           _toInt(data['totalPages']) ??
-          (total == 0 ? 0 : (total / limit).ceil());
+              (total == 0 ? 0 : (total / limit).ceil());
 
       return JobSearchResult(
         items: items,
@@ -509,13 +402,9 @@ class JobService {
       );
     }
 
-    // ===================================================
-    // LIST RESPONSE FALLBACK
-    // ===================================================
-
     if (data is List) {
       final items = data
-          .whereType<Map>()
+          .whereType()
           .map((item) => Job.fromJson(Map<String, dynamic>.from(item)))
           .where((job) => job.id.isNotEmpty)
           .toList();
@@ -539,7 +428,7 @@ class JobService {
   }
 
   // =====================================================
-  // EXTRACT LIST
+  // EXTRACT LIST & HELPERS
   // =====================================================
 
   List<dynamic> _extractList(dynamic data, {required List<String> keys}) {
@@ -568,7 +457,6 @@ class JobService {
             'skills',
           ]) {
             final nested = value[nestedKey];
-
             if (nested is List) {
               return nested;
             }
@@ -580,23 +468,10 @@ class JobService {
     return [];
   }
 
-  // =====================================================
-  // TO INT
-  // =====================================================
-
   int? _toInt(dynamic value) {
-    if (value == null) {
-      return null;
-    }
-
-    if (value is int) {
-      return value;
-    }
-
-    if (value is num) {
-      return value.toInt();
-    }
-
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
     return int.tryParse(value.toString());
   }
 }

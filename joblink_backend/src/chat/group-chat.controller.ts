@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -6,8 +7,14 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname } from 'path';
+import { randomUUID } from 'crypto';
 
 import { ChatService } from './chat.service.js';
 
@@ -142,5 +149,40 @@ export class GroupChatController {
       groupId,
       memberUserId,
     );
+  }
+
+  @Post('employers/me/groups/:groupId/avatar')
+  @Roles('EMPLOYER')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: './uploads/avatars',
+        filename: (_req, file, cb) => {
+          const ext = extname(file.originalname || '.png').toLowerCase() || '.png';
+          cb(null, `group-${randomUUID()}${ext}`);
+        },
+      }),
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        if (!/^image\/(jpeg|jpg|png|webp)$/.test(file.mimetype)) {
+          return cb(
+            new BadRequestException('Chỉ chấp nhận ảnh JPG, PNG hoặc WEBP'),
+            false,
+          );
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  uploadGroupAvatar(
+    @CurrentUser() user: any,
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Vui lòng chọn file ảnh');
+    }
+    const avatarUrl = `/uploads/avatars/${file.filename}`;
+    return this.chatService.updateGroupAvatar(user.sub, groupId, avatarUrl);
   }
 }

@@ -1,3 +1,5 @@
+import 'work_appointment.dart';
+
 class ChatMessageReaction {
   final String userId;
   final String emoji;
@@ -8,8 +10,8 @@ class ChatMessageReaction {
   });
 
   factory ChatMessageReaction.fromJson(
-    Map<String, dynamic> json,
-  ) {
+      Map<String, dynamic> json,
+      ) {
     return ChatMessageReaction(
       userId: json['userId']?.toString() ?? '',
       emoji: json['emoji']?.toString() ?? '',
@@ -26,6 +28,9 @@ class ChatMessage {
   final String messageType;
   final String? fileUrl;
   final String? replyToId;
+  final String? appointmentId;
+  final WorkAppointment? appointment;
+  final Map<String, dynamic>? metadata;
 
   final DateTime? sentAt;
   final DateTime? editedAt;
@@ -35,6 +40,7 @@ class ChatMessage {
   final String senderName;
   final String? senderRole;
   final String? senderCompanyName;
+  final String? senderAvatarUrl;
 
   const ChatMessage({
     required this.id,
@@ -44,6 +50,9 @@ class ChatMessage {
     required this.messageType,
     this.fileUrl,
     this.replyToId,
+    this.appointmentId,
+    this.appointment,
+    this.metadata,
     this.sentAt,
     this.editedAt,
     this.recalledAt,
@@ -51,79 +60,74 @@ class ChatMessage {
     required this.senderName,
     this.senderRole,
     this.senderCompanyName,
+    this.senderAvatarUrl,
   });
+
+  bool get isAppointmentCard => messageType == 'APPOINTMENT_CARD';
 
   factory ChatMessage.fromJson(
       Map<String, dynamic> json,
       ) {
-    final rawSender =
-    json['sender'];
+    final rawSender = json['sender'];
     final rawReactions = json['reactions'];
     final reactions = rawReactions is List
         ? rawReactions
-            .whereType<Map>()
-            .map(
-              (item) => ChatMessageReaction.fromJson(
-                Map<String, dynamic>.from(item),
-              ),
-            )
-            .toList()
+        .whereType()
+        .map(
+          (item) => ChatMessageReaction.fromJson(
+        Map<String, dynamic>.from(item),
+      ),
+    )
+        .toList()
         : <ChatMessageReaction>[];
 
-    String senderName =
-        'Người dùng';
-
+    String senderName = 'Người dùng';
     String? senderRole;
     String? senderCompanyName;
+    String? senderAvatarUrl;
 
     if (rawSender is Map) {
-      senderName =
-          rawSender['displayName']
-              ?.toString() ??
-              'Người dùng';
+      senderName = rawSender['displayName']?.toString() ?? 'Người dùng';
+      senderRole = rawSender['role']?.toString();
+      senderCompanyName = rawSender['companyName']?.toString();
+      senderAvatarUrl = rawSender['avatarUrl']?.toString();
+    }
 
-      senderRole =
-          rawSender['role']
-              ?.toString();
+    final rawMetadata = json['metadata'] is Map
+        ? Map<String, dynamic>.from(json['metadata'] as Map)
+        : null;
+    final appointmentId = json['appointmentId']?.toString();
 
-      senderCompanyName =
-          rawSender['companyName']
-              ?.toString();
+    WorkAppointment? appointment;
+    if (json['appointment'] is Map) {
+      final merged = <String, dynamic>{
+        ...?rawMetadata,
+        ...Map<String, dynamic>.from(json['appointment'] as Map),
+      };
+      appointment = WorkAppointment.fromJson(merged);
+    } else if (rawMetadata != null &&
+        (rawMetadata['appointmentId'] != null || appointmentId != null)) {
+      final merged = <String, dynamic>{
+        ...rawMetadata,
+        'id': (rawMetadata['appointmentId'] ?? appointmentId).toString(),
+      };
+      appointment = WorkAppointment.fromJson(merged);
     }
 
     return ChatMessage(
-      id:
-      json['id']?.toString() ??
-          '',
-      conversationId:
-      json['conversationId']
-          ?.toString() ??
-          '',
-      senderId:
-      json['senderId']
-          ?.toString() ??
-          '',
-      content:
-      json['content']
-          ?.toString(),
-      messageType:
-      json['messageType']
-          ?.toString() ??
-          'TEXT',
-      fileUrl:
-      json['fileUrl']
-          ?.toString(),
-      replyToId:
-      json['replyToId']
-          ?.toString(),
-
-      sentAt:
-      json['sentAt'] == null
+      id: json['id']?.toString() ?? '',
+      conversationId: json['conversationId']?.toString() ?? '',
+      senderId: json['senderId']?.toString() ?? '',
+      content: json['content']?.toString(),
+      messageType: json['messageType']?.toString() ?? 'TEXT',
+      fileUrl: json['fileUrl']?.toString(),
+      replyToId: json['replyToId']?.toString(),
+      appointmentId: appointmentId,
+      appointment: appointment,
+      metadata: rawMetadata,
+      sentAt: json['sentAt'] == null
           ? null
-          : DateTime.tryParse(
-        json['sentAt']
-            .toString(),
-      ),
+          : DateTime.tryParse(json['sentAt'].toString()),
       editedAt: json['editedAt'] == null
           ? null
           : DateTime.tryParse(json['editedAt'].toString()),
@@ -131,11 +135,10 @@ class ChatMessage {
           ? null
           : DateTime.tryParse(json['recalledAt'].toString()),
       reactions: reactions,
-
       senderName: senderName,
       senderRole: senderRole,
-      senderCompanyName:
-      senderCompanyName,
+      senderCompanyName: senderCompanyName,
+      senderAvatarUrl: senderAvatarUrl,
     );
   }
 
@@ -144,8 +147,7 @@ class ChatMessage {
       return '';
     }
 
-    final time =
-    sentAt!.toLocal();
+    final time = sentAt!.toLocal();
 
     return '${time.hour.toString().padLeft(2, '0')}:'
         '${time.minute.toString().padLeft(2, '0')}';

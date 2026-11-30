@@ -120,6 +120,21 @@ class EmployerProfileService {
     return _extractMap(response.data);
   }
 
+  Future<Map<String, dynamic>> uploadAvatar(String path, String fileName) async {
+    if (path.isEmpty) {
+      throw StateError('Không đọc được file ảnh đã chọn');
+    }
+
+    final response = await _dio.patch(
+      '/employers/me/avatar',
+      data: FormData.fromMap({
+        'file': await MultipartFile.fromFile(path, filename: fileName),
+      }),
+    );
+
+    return _extractMap(response.data);
+  }
+
   // =====================================================
   // HELPER
   // =====================================================

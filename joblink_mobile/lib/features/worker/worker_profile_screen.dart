@@ -1,10 +1,15 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:dio/dio.dart';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/worker_profile.dart';
+import '../../services/cv_assistant_service.dart';
 import '../../services/worker_profile_service.dart';
 import '../auth/auth_prompt.dart';
+import 'cv_assistant_sheets.dart';
+import '../../widgets/avatar_crop_dialog.dart';
+import '../../core/constants/api_constants.dart';
 
 class WorkerProfileScreen extends StatefulWidget {
   const WorkerProfileScreen({
@@ -23,9 +28,13 @@ class WorkerProfileScreen extends StatefulWidget {
 class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   static const Color primaryColor = Color(0xFF2563EB);
 
+  static const Color _primary = Color(0xFF2563EB);
+
   static const Color aiColor = Color(0xFF7C3AED);
 
   final WorkerProfileService _service = WorkerProfileService();
+
+  final CvAssistantService _cvAssistant = CvAssistantService();
 
   final TextEditingController _fullNameController = TextEditingController();
 
@@ -61,6 +70,8 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   String _skillSearch = '';
 
   String? _error;
+
+  bool _uploadingAvatar = false;
 
   @override
   void initState() {
@@ -232,13 +243,13 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
         availabilities: _availability.values
             .map(
               (item) => {
-                'dayOfWeek': item.dayOfWeek,
+            'dayOfWeek': item.dayOfWeek,
 
-                'startTime': _formatTime(item.startTime),
+            'startTime': _formatTime(item.startTime),
 
-                'endTime': _formatTime(item.endTime),
-              },
-            )
+            'endTime': _formatTime(item.endTime),
+          },
+        )
             .toList(),
       );
 
@@ -345,6 +356,52 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
       if (mounted) _showMessage('Đã xóa CV.');
     } catch (error) {
       if (mounted) _showMessage(_friendlyError(error));
+    }
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    if (_uploadingAvatar) return;
+
+    final file = await FilePicker.pickFile(
+      type: FileType.image,
+      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
+    );
+    if (file == null) return;
+
+    final filePath = file.path;
+    if (filePath == null) {
+      _showMessage('Không thể đọc file ảnh đã chọn.');
+      return;
+    }
+
+    final rawBytes = await File(filePath).readAsBytes();
+    if (!mounted) return;
+
+    final croppedPath = await AvatarCropScreen.open(
+      context,
+      imageBytes: rawBytes,
+    );
+    if (croppedPath == null || !mounted) return;
+
+    final croppedSize = await File(croppedPath).length();
+    if (croppedSize > 5 * 1024 * 1024) {
+      _showMessage('Ảnh avatar không được vượt quá 5 MB.');
+      return;
+    }
+
+    setState(() => _uploadingAvatar = true);
+    try {
+      final updated = await _service.uploadAvatar(croppedPath, 'avatar.png');
+      if (!mounted) return;
+      _applyProfile(updated);
+      setState(() {
+        _profile = updated;
+      });
+      _showMessage('Đã cập nhật avatar.');
+    } catch (error) {
+      if (mounted) _showMessage(_friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _uploadingAvatar = false);
     }
   }
 
@@ -570,7 +627,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
               icon: Icons.location_on_outlined,
 
               subtitle:
-                  'Bạn có thể nhập quận, thành phố hoặc khu vực mong muốn.',
+              'Bạn có thể nhập quận, thành phố hoặc khu vực mong muốn.',
 
               child: Column(
                 children: [
@@ -737,16 +794,16 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
                 icon: _saving
                     ? const SizedBox(
-                        width: 18,
+                  width: 18,
 
-                        height: 18,
+                  height: 18,
 
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
 
-                          color: Colors.white,
-                        ),
-                      )
+                    color: Colors.white,
+                  ),
+                )
                     : const Icon(Icons.save_rounded),
 
                 label: Text(_saving ? 'Đang lưu...' : 'Lưu hồ sơ'),
@@ -863,8 +920,8 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
             width: double.infinity,
             child: OutlinedButton.icon(
               onPressed:
-                  widget.onSwitchToEmployer ??
-                  () => AuthPrompt.show(
+              widget.onSwitchToEmployer ??
+                      () => AuthPrompt.show(
                     context,
                     action: 'tiếp tục',
                     role: 'EMPLOYER',
@@ -966,47 +1023,47 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           subtitle: 'Nhà tuyển dụng có thể tham khảo khung giờ bạn có thể làm.',
           child: availability.isEmpty
               ? const _ProfileEmptyMessage(
-                  text:
-                      'Chưa thiết lập lịch rảnh. Nhấn “Sửa” để thêm ngày và giờ.',
-                )
+            text:
+            'Chưa thiết lập lịch rảnh. Nhấn “Sửa” để thêm ngày và giờ.',
+          )
               : Column(
-                  children: availability.map((item) {
-                    final day = _days[item.dayOfWeek] ?? item.dayOfWeek;
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.check_circle_outline_rounded,
-                            color: Color(0xFF16A34A),
-                            size: 19,
-                          ),
-                          const SizedBox(width: 9),
-                          Expanded(
-                            child: Text(
-                              day,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${item.startTime} - ${item.endTime}',
-                            style: const TextStyle(color: Color(0xFF475569)),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
+            children: availability.map((item) {
+              final day = _days[item.dayOfWeek] ?? item.dayOfWeek;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
                 ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.check_circle_outline_rounded,
+                      color: Color(0xFF16A34A),
+                      size: 19,
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        day,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${item.startTime} - ${item.endTime}',
+                      style: const TextStyle(color: Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
         ),
       ],
     );
@@ -1042,12 +1099,12 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
               children: values
                   .map(
                     (value) => Chip(
-                      label: Text(value),
-                      visualDensity: VisualDensity.compact,
-                      backgroundColor: const Color(0xFFEFF6FF),
-                      side: BorderSide.none,
-                    ),
-                  )
+                  label: Text(value),
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: const Color(0xFFEFF6FF),
+                  side: BorderSide.none,
+                ),
+              )
                   .toList(),
             ),
           ),
@@ -1079,57 +1136,86 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
   Widget _buildHeader(WorkerProfile profile) {
     final name = profile.fullName?.trim();
+    final avatarUrl = ApiConstants.resolveUrl(profile.avatarUrl);
 
     return Row(
       children: [
-        Container(
-          width: 58,
-
-          height: 58,
-
-          decoration: BoxDecoration(
-            color: primaryColor.withValues(alpha: 0.1),
-
-            shape: BoxShape.circle,
-          ),
-
-          child: const Icon(
-            Icons.person_rounded,
-
-            color: primaryColor,
-
-            size: 32,
-          ),
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            CircleAvatar(
+              radius: 32,
+              backgroundColor: primaryColor.withValues(alpha: 0.1),
+              backgroundImage:
+              avatarUrl != null ? NetworkImage(avatarUrl) : null,
+              onBackgroundImageError: avatarUrl != null ? (_, _) {} : null,
+              child: avatarUrl == null
+                  ? const Icon(
+                Icons.person_rounded,
+                color: primaryColor,
+                size: 32,
+              )
+                  : null,
+            ),
+            if (_isEditing)
+              Positioned(
+                right: -4,
+                bottom: -4,
+                child: GestureDetector(
+                  onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: _primary,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.15),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: _uploadingAvatar
+                        ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                        : const Icon(
+                      Icons.camera_alt_rounded,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
-
         const SizedBox(width: 14),
-
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-
             children: [
               Text(
                 name == null || name.isEmpty ? 'Hồ sơ Worker' : name,
-
                 style: const TextStyle(
                   fontSize: 21,
-
                   fontWeight: FontWeight.w800,
                 ),
               ),
-
               const SizedBox(height: 3),
-
               Text(
                 profile.email,
-
                 style: TextStyle(color: Colors.grey.shade600, fontSize: 12.5),
               ),
             ],
           ),
         ),
-
         if (_isEditing)
           TextButton(
             onPressed: _saving ? null : _cancelEditing,
@@ -1403,65 +1489,249 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     );
   }
 
+  Future<void> _openCvPreview(WorkerCv cv) async {
+    try {
+      await _cvAssistant.openCv(cvId: cv.id, fileName: cv.fileName);
+    } catch (error) {
+      if (mounted) {
+        _showMessage(error.toString().replaceFirst('Exception: ', ''));
+      }
+    }
+  }
+
+  void _openCvBuilder(WorkerProfile profile) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => CvBuilderSheet(
+        profile: profile,
+        onGenerated: () => _loadData(preserveEdits: _isEditing),
+      ),
+    );
+  }
+
+  void _openCvAnalyzer(WorkerCv cv, WorkerProfile profile) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => CvAiAnalyzerSheet(
+        cv: cv,
+        profile: profile,
+        allSkills: _skills,
+        onApplySkills: (skillNames) async {
+          final matchedIds = _skills
+              .where(
+                (s) => skillNames.any(
+                  (name) => name.toLowerCase() == s.name.toLowerCase(),
+            ),
+          )
+              .map((s) => s.id)
+              .toSet();
+
+          if (matchedIds.isEmpty) {
+            _showMessage('Các kỹ năng này đã có trong hồ sơ của bạn.');
+            return;
+          }
+
+          final mergedSkillIds = {..._selectedSkillIds, ...matchedIds}.toList();
+          final updated = await _service.updateMyProfile(
+            fullName: _fullNameController.text,
+            phone: _phoneController.text,
+            bio: _bioController.text,
+            searchArea: _searchAreaController.text,
+            preferredMinSalary: profile.preferredMinSalary,
+            preferredSalaryType: profile.preferredSalaryType,
+            maxDistanceKm: _maxDistanceKm,
+            skillIds: mergedSkillIds,
+            categoryIds: _selectedCategoryIds.toList(),
+            availabilities: _availability.values
+                .map(
+                  (item) => {
+                'dayOfWeek': item.dayOfWeek,
+                'startTime': _formatTime(item.startTime),
+                'endTime': _formatTime(item.endTime),
+              },
+            )
+                .toList(),
+          );
+          if (!mounted) return;
+          _applyProfile(updated);
+          setState(() => _profile = updated);
+          _showMessage('Đã đồng bộ kỹ năng từ CV vào hồ sơ AI!');
+        },
+      ),
+    );
+  }
+
   Widget _buildCvSection(WorkerProfile profile) {
     return _ProfileSection(
-      title: 'CV',
+      title: 'CV & Trợ lý CV',
       icon: Icons.description_outlined,
       subtitle:
-          'PDF tối đa 5 MB. Bạn có thể quản lý CV độc lập với phần chỉnh sửa hồ sơ.',
+      'Xem lại CV PDF, tạo CV mẫu tự động từ hồ sơ hoặc dùng AI phân tích kỹ năng.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (profile.cvs.isEmpty)
-            const _ProfileEmptyMessage(text: 'Bạn chưa tải CV lên.')
+            const _ProfileEmptyMessage(
+              text:
+              'Bạn chưa có CV. Hãy tải PDF lên hoặc bấm "Tạo CV tự động" bên dưới.',
+            )
           else
             ...profile.cvs.map(
-              (cv) => Container(
+                  (cv) => Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF8FAFC),
                   borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
                 ),
-                child: ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: Color(0xFFEFF6FF),
-                    child: Icon(
-                      Icons.picture_as_pdf_outlined,
-                      color: Color(0xFF2563EB),
-                    ),
-                  ),
-                  title: Text(
-                    cv.fileName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    cv.uploadedAt == null
-                        ? 'CV đã tải lên'
-                        : 'Tải lên ${_formatDate(cv.uploadedAt!)}',
-                  ),
-                  trailing: IconButton(
-                    tooltip: 'Xóa CV',
-                    onPressed: () => _deleteCv(cv),
-                    icon: const Icon(
-                      Icons.delete_outline_rounded,
-                      color: Colors.redAccent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _openCvPreview(cv),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFEFF6FF),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.picture_as_pdf_outlined,
+                            color: Color(0xFF2563EB),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                cv.fileName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                cv.uploadedAt == null
+                                    ? 'Chạm để xem CV'
+                                    : '${_formatDate(cv.uploadedAt!)} • Chạm để xem',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: 'AI phân tích CV',
+                          onPressed: () => _openCvAnalyzer(cv, profile),
+                          padding: const EdgeInsets.all(6),
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.auto_awesome_rounded,
+                            color: Color(0xFF7C3AED),
+                            size: 19,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Xem file CV',
+                          onPressed: () => _openCvPreview(cv),
+                          padding: const EdgeInsets.all(6),
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.visibility_outlined,
+                            color: Color(0xFF2563EB),
+                            size: 19,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Xóa CV',
+                          onPressed: () => _deleteCv(cv),
+                          padding: const EdgeInsets.all(6),
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: Colors.redAccent,
+                            size: 19,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _uploadingCv ? null : _uploadCv,
-            icon: _uploadingCv
-                ? const SizedBox(
-                    width: 17,
-                    height: 17,
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _uploadingCv ? null : _uploadCv,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 12,
+                    ),
+                  ),
+                  icon: _uploadingCv
+                      ? const SizedBox(
+                    width: 16,
+                    height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.upload_file_rounded),
-            label: Text(_uploadingCv ? 'Đang tải CV...' : 'Tải CV PDF lên'),
+                      : const Icon(Icons.upload_file_rounded, size: 18),
+                  label: Text(
+                    _uploadingCv ? 'Đang tải...' : 'Tải CV PDF',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => _openCvBuilder(profile),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 12,
+                    ),
+                  ),
+                  icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                  label: const Text(
+                    'Tạo CV tự động',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1814,7 +2084,7 @@ class _TimeButton extends StatelessWidget {
 
           Text(
             '${time.hour.toString().padLeft(2, '0')}:'
-            '${time.minute.toString().padLeft(2, '0')}',
+                '${time.minute.toString().padLeft(2, '0')}',
 
             style: const TextStyle(fontWeight: FontWeight.w800),
           ),

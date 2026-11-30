@@ -57,7 +57,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     if (query == null) {
       setState(() {
         turn.answer =
-            'Chớp chỉ hỗ trợ tìm việc từ dữ liệu trên JobLink. Bạn có thể hỏi về vị trí, khu vực, ca làm hoặc mức lương nhé!';
+        'Chớp chỉ hỗ trợ tìm việc từ dữ liệu trên JobLink. Bạn có thể hỏi về vị trí, khu vực, ca làm hoặc mức lương nhé!';
         turn.loading = false;
         _sending = false;
       });
@@ -86,7 +86,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
       if (!mounted) return;
       setState(() {
         turn.answer =
-            'Mình chưa thể tải kết quả việc làm lúc này. Bạn thử lại sau nhé.';
+        'Mình chưa thể tải kết quả việc làm lúc này. Bạn thử lại sau nhé.';
         turn.loading = false;
         if (serial == _requestSerial) _sending = false;
       });
@@ -110,7 +110,11 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => JobDetailScreen(job: job, guestMode: widget.guestMode),
+        builder: (_) => JobDetailScreen(
+          job: job,
+          guestMode: widget.guestMode,
+          distanceKm: job.distanceKm,
+        ),
       ),
     );
   }
@@ -200,7 +204,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
                 title: const Text('Chớp hỗ trợ gì?'),
                 content: const Text(
                   'Chớp giúp bạn tìm công việc bằng dữ liệu việc làm hiện có trên JobLink. '
-                  'Chớp không trả lời chủ đề ngoài việc làm.',
+                      'Chớp không trả lời chủ đề ngoài việc làm.',
                 ),
                 actions: [
                   TextButton(
@@ -220,11 +224,11 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
             child: _turns.isEmpty
                 ? _buildWelcome()
                 : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
-                    itemCount: _turns.length,
-                    itemBuilder: (context, index) => _buildTurn(_turns[index]),
-                  ),
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
+              itemCount: _turns.length,
+              itemBuilder: (context, index) => _buildTurn(_turns[index]),
+            ),
           ),
           if (_latestResult != null) _buildPinnedResults(_latestResult!),
           _buildComposer(),
@@ -271,7 +275,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
         ),
         const SizedBox(height: 12),
         ..._suggestions.map(
-          (suggestion) => Padding(
+              (suggestion) => Padding(
             padding: const EdgeInsets.only(bottom: 9),
             child: _SuggestionChip(
               label: suggestion,
@@ -335,15 +339,15 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
                         style: const TextStyle(fontSize: 14, height: 1.45),
                       ),
                       if (turn.result case final result?
-                          when result.items.isNotEmpty) ...[
+                      when result.items.isNotEmpty) ...[
                         const SizedBox(height: 14),
                         SizedBox(
-                          height: 156,
+                          height: 164,
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             itemCount: result.items.length,
                             separatorBuilder: (_, _) =>
-                                const SizedBox(width: 10),
+                            const SizedBox(width: 10),
                             itemBuilder: (context, index) => _JobResultCard(
                               job: result.items[index],
                               onTap: () => _openJob(result.items[index]),
@@ -483,6 +487,68 @@ class _SuggestionChip extends StatelessWidget {
   }
 }
 
+class _PinnedLocationRow extends StatelessWidget {
+  const _PinnedLocationRow({
+    required this.location,
+    this.distanceKm,
+  });
+
+  final String? location;
+  final double? distanceKm;
+
+  @override
+  Widget build(BuildContext context) {
+    final cleanAddress = location?.trim() ?? '';
+    final hasAddress = cleanAddress.isNotEmpty;
+    final hasDistance = distanceKm != null;
+    final distanceLabel =
+    hasDistance ? '${distanceKm!.toStringAsFixed(1)} km' : null;
+
+    return Row(
+      children: [
+        Icon(
+          Icons.location_on_outlined,
+          size: 14,
+          color: hasDistance ? const Color(0xFF2563EB) : Colors.grey.shade600,
+        ),
+        const SizedBox(width: 3),
+        Expanded(
+          child: Text(
+            hasAddress
+                ? cleanAddress
+                : (distanceLabel ?? 'Chưa cập nhật địa điểm'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: Colors.grey.shade700,
+            ),
+          ),
+        ),
+        if (hasDistance && hasAddress) ...[
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: const Color(0xFFDBEAFE)),
+            ),
+            child: Text(
+              distanceLabel!,
+              style: const TextStyle(
+                color: Color(0xFF2563EB),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _JobResultCard extends StatelessWidget {
   const _JobResultCard({required this.job, required this.onTap});
 
@@ -528,27 +594,10 @@ class _JobResultCard extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.location_on_outlined,
-                      size: 14,
-                      color: Colors.grey.shade600,
-                    ),
-                    const SizedBox(width: 3),
-                    Expanded(
-                      child: Text(
-                        job.location ?? 'Chưa cập nhật địa điểm',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Colors.grey.shade700,
-                        ),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 5),
+                _PinnedLocationRow(
+                  location: job.location,
+                  distanceKm: job.distanceKm,
                 ),
               ],
             ),
@@ -583,17 +632,25 @@ class _JobResultTile extends StatelessWidget {
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 4),
-              Text(job.employerName ?? 'Nhà tuyển dụng'),
+              Text(
+                job.employerName ?? 'Nhà tuyển dụng',
+                style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
+              ),
               const SizedBox(height: 7),
               Text(
-                '${job.salaryText} • ${job.location ?? 'Chưa cập nhật địa điểm'}',
+                job.salaryText,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Color(0xFF2563EB),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
                 ),
+              ),
+              const SizedBox(height: 5),
+              _PinnedLocationRow(
+                location: job.location,
+                distanceKm: job.distanceKm,
               ),
             ],
           ),

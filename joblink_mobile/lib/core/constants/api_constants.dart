@@ -5,7 +5,7 @@ class ApiConstants {
 
   static const String _apiHost = String.fromEnvironment(
     'JOBLINK_API_HOST',
-    defaultValue: '192.168.1.31',
+    defaultValue: '192.168.1.27 ',
   );
   static const String _configuredBaseUrl = String.fromEnvironment(
     'JOBLINK_API_BASE_URL',
@@ -20,5 +20,24 @@ class ApiConstants {
       return 'http://$_apiHost:3000/api/v1';
     }
     return 'http://localhost:3000/api/v1';
+  }
+
+  static String get serverUrl {
+    return baseUrl
+        .replaceFirst(RegExp(r'/api(/v\d+)?/?$'), '')
+        .replaceAll(RegExp(r'/$'), '');
+  }
+
+  static String? resolveUrl(String? rawUrl) {
+    if (rawUrl == null) return null;
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return null;
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+
+    final cleanPath = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+    return '$serverUrl$cleanPath';
   }
 }

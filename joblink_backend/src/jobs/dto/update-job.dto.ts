@@ -11,6 +11,8 @@ import {
   IsPositive,
   IsString,
   IsUUID,
+  IsInt,
+  Min,
 } from 'class-validator';
 
 import { Type } from 'class-transformer';
@@ -147,18 +149,6 @@ export class UpdateJobDto {
   workDays?: UpdateJobDayOfWeekDto[];
 
   // =====================================================
-  // URGENT
-  // =====================================================
-
-  @IsOptional()
-  @IsBoolean()
-  urgent?: boolean;
-
-  @IsOptional()
-  @IsDateString()
-  urgentUntil?: string | null;
-
-  // =====================================================
   // CV
   // =====================================================
 
@@ -242,4 +232,19 @@ export class UpdateJobDto {
   @IsOptional()
   @IsString()
   benefits?: string | null;
+
+  // ====================================================
+  // HEADCOUNT
+  // ====================================================
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
+  customSkills?: string[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  headcount?: number;
 }

@@ -49,9 +49,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
   TimeOfDay _startTime = const TimeOfDay(hour: 8, minute: 0);
   TimeOfDay _endTime = const TimeOfDay(hour: 17, minute: 0);
 
-  bool _urgent = false;
-  DateTime? _urgentUntil;
-
   bool _cvRequired = false;
 
   DateTime? _deadline;
@@ -185,17 +182,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
       }
 
       // =================================================
-      // URGENT
-      // =================================================
-
-      _urgent = job['urgent'] == true;
-      final urgentUntilRaw = job['urgentUntil']?.toString();
-      _urgentUntil = null;
-      if (urgentUntilRaw != null && urgentUntilRaw.isNotEmpty) {
-        _urgentUntil = DateTime.tryParse(urgentUntilRaw)?.toLocal();
-      }
-
-      // =================================================
       // CV
       // =================================================
 
@@ -303,50 +289,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
   }
 
   // =====================================================
-  // URGENT UNTIL
-  // =====================================================
-
-  Future<void> _pickUrgentUntil() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    var initialDate = _urgentUntil ?? today.add(const Duration(days: 2));
-    final initialOnlyDate = DateTime(
-      initialDate.year,
-      initialDate.month,
-      initialDate.day,
-    );
-
-    if (initialOnlyDate.isBefore(today)) {
-      initialDate = today;
-    }
-
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: DateTime(
-        initialDate.year,
-        initialDate.month,
-        initialDate.day,
-      ),
-      firstDate: today,
-      lastDate: today.add(const Duration(days: 30)),
-    );
-
-    if (selected == null || !mounted) return;
-
-    setState(() {
-      _urgentUntil = DateTime(
-        selected.year,
-        selected.month,
-        selected.day,
-        23,
-        59,
-        59,
-      );
-    });
-  }
-
-  // =====================================================
   // TIME
   // =====================================================
 
@@ -435,11 +377,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
       return;
     }
 
-    if (_urgent && _urgentUntil == null) {
-      _showMessage('Vui lòng chọn ngày kết thúc tuyển gấp');
-      return;
-    }
-
     setState(() {
       _saving = true;
     });
@@ -460,9 +397,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
         startTime: _formatTime(_startTime),
         endTime: _formatTime(_endTime),
         workDays: _orderedWorkDays(),
-        urgent: _urgent,
-        urgentUntil: _urgent ? _urgentUntil : null,
-        clearUrgentUntil: !_urgent,
         cvRequired: _cvRequired,
         deadline: _deadline,
         clearDeadline: _deadlineCleared,
@@ -605,7 +539,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                   label: 'Yêu cầu ứng tuyển (không bắt buộc)',
                   icon: Icons.checklist_rounded,
                   helper:
-                      'Nêu kinh nghiệm, kỹ năng, chứng chỉ hoặc tiêu chí phù hợp.',
+                  'Nêu kinh nghiệm, kỹ năng, chứng chỉ hoặc tiêu chí phù hợp.',
                 ),
               ),
               const SizedBox(height: 12),
@@ -625,7 +559,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
               const SizedBox(height: 7),
               Text(
                 'Gợi ý mẫu tạo tại thiết bị, không dùng AI. Bạn sẽ xem lại '
-                'trước khi áp dụng và có thể chỉnh sửa trước khi đăng.',
+                    'trước khi áp dụng và có thể chỉnh sửa trước khi đăng.',
                 style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
               ),
               const SizedBox(height: 14),
@@ -695,7 +629,10 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                   DropdownMenuItem(value: 'DAILY', child: Text('Theo ngày')),
                   DropdownMenuItem(value: 'SHIFT', child: Text('Theo ca')),
                   DropdownMenuItem(value: 'MONTHLY', child: Text('Theo tháng')),
-                  DropdownMenuItem(value: 'FIXED', child: Text('Trọn công việc')),
+                  DropdownMenuItem(
+                    value: 'FIXED',
+                    child: Text('Trọn công việc'),
+                  ),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
@@ -748,7 +685,9 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                   }
                 },
                 icon: Icon(
-                  _latitude != null ? Icons.check_circle_rounded : Icons.map_outlined,
+                  _latitude != null
+                      ? Icons.check_circle_rounded
+                      : Icons.map_outlined,
                   color: _latitude != null ? Colors.green : _primary,
                 ),
                 label: Text(
@@ -786,7 +725,10 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                 ),
                 items: const [
                   DropdownMenuItem(value: 'MORNING', child: Text('Ca sáng')),
-                  DropdownMenuItem(value: 'AFTERNOON', child: Text('Ca chiều')),
+                  DropdownMenuItem(
+                    value: 'AFTERNOON',
+                    child: Text('Ca chiều'),
+                  ),
                   DropdownMenuItem(value: 'EVENING', child: Text('Ca tối')),
                   DropdownMenuItem(value: 'NIGHT', child: Text('Ca đêm')),
                   DropdownMenuItem(value: 'FLEXIBLE', child: Text('Linh hoạt')),
@@ -844,59 +786,6 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
                   );
                 }).toList(),
               ),
-            ],
-          ),
-
-          const SizedBox(height: 14),
-
-          // =================================================
-          // URGENT
-          // =================================================
-          _section(
-            title: 'Tuyển gấp',
-            children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _urgent,
-                activeThumbColor: const Color(0xFFEA580C),
-                secondary: const Icon(
-                  Icons.local_fire_department_rounded,
-                  color: Color(0xFFEA580C),
-                ),
-                title: const Text(
-                  'Đánh dấu tuyển gấp',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: const Text(
-                  'Worker có thể lọc các tin đang tuyển gấp.',
-                ),
-                onChanged: (value) {
-                  setState(() {
-                    _urgent = value;
-                    if (!value) {
-                      _urgentUntil = null;
-                    }
-                  });
-                },
-              ),
-              if (_urgent) ...[
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.timer_outlined),
-                  title: const Text(
-                    'Tuyển gấp đến *',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    _urgentUntil == null
-                        ? 'Chọn ngày kết thúc'
-                        : _formatDate(_urgentUntil!),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: _pickUrgentUntil,
-                ),
-              ],
             ],
           ),
 
@@ -1207,6 +1096,7 @@ class _EmployerEditJobScreenState extends State<EmployerEditJobScreen> {
     String two(int number) {
       return number.toString().padLeft(2, '0');
     }
+
     return '${two(value.day)}/${two(value.month)}/${value.year}';
   }
 

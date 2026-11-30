@@ -14,10 +14,8 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { SavedJobsModule } from './saved-jobs/saved-jobs.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { JobRecommendationsModule } from './job-recommendations/job-recommendations.module.js';
-import {
-  WorkerProfilesModule,
-} from './worker-profiles/worker-profiles.module.js';
-import { ServiceCommerceModule } from './service-commerce/service-commerce.module.js';
+import { WorkerProfilesModule } from './worker-profiles/worker-profiles.module.js';
+import { QuickRatingsModule } from './quick-ratings/quick-ratings.module.js';
 
 @Module({
   imports: [
@@ -35,7 +33,7 @@ import { ServiceCommerceModule } from './service-commerce/service-commerce.modul
     NotificationsModule,
     SavedJobsModule,
     JobRecommendationsModule,
-    ServiceCommerceModule,
+    QuickRatingsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

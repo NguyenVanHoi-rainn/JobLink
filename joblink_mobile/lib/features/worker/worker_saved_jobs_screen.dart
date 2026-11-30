@@ -1,9 +1,9 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../models/job.dart';
 import '../../services/job_service.dart';
 import 'job_detail_screen.dart';
-import '../../models/job.dart';
 
 class WorkerSavedJobsScreen extends StatefulWidget {
   const WorkerSavedJobsScreen({super.key, this.embedded = false});
@@ -183,15 +183,13 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
         separatorBuilder: (_, _) => const SizedBox(height: 12),
         itemBuilder: (context, index) {
           final record = _savedRecords[index];
-          final job = record['job'] as Map<String, dynamic>? ?? record;
+          final rawJob = record['job'] as Map<String, dynamic>? ?? record;
+          final parsedJob = Job.fromJson(rawJob);
 
-          final id = job['id']?.toString() ?? '';
-          if (id.isEmpty) return const SizedBox.shrink();
+          if (parsedJob.id.isEmpty) return const SizedBox.shrink();
 
-          final title = job['title']?.toString() ?? 'Tên công việc';
-          final company =
-              job['employer']?['companyName']?.toString() ?? 'Nhà tuyển dụng';
-          final location = job['location']?.toString();
+          final cleanLocation = parsedJob.location?.trim() ?? '';
+          final distanceKm = parsedJob.distanceKm;
 
           return Material(
             color: Colors.white,
@@ -201,7 +199,10 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                 await Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => JobDetailScreen(job: Job.fromJson(job)),
+                    builder: (_) => JobDetailScreen(
+                      job: parsedJob,
+                      distanceKm: distanceKm,
+                    ),
                   ),
                 );
                 if (mounted) _loadSavedJobs();
@@ -231,7 +232,7 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            title,
+                            parsedJob.title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -241,25 +242,43 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            company,
+                            parsedJob.employerName ?? 'Nhà tuyển dụng',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: Colors.grey.shade600,
                               fontSize: 13,
                             ),
                           ),
-                          if (location != null) ...[
-                            const SizedBox(height: 8),
+                          const SizedBox(height: 6),
+                          Text(
+                            parsedJob.salaryText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF6D28D9),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (cleanLocation.isNotEmpty ||
+                              distanceKm != null) ...[
+                            const SizedBox(height: 6),
                             Row(
                               children: [
-                                const Icon(
+                                Icon(
                                   Icons.location_on_outlined,
                                   size: 14,
-                                  color: Colors.grey,
+                                  color: distanceKm != null
+                                      ? _primary
+                                      : Colors.grey,
                                 ),
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
-                                    location,
+                                    cleanLocation.isNotEmpty
+                                        ? cleanLocation
+                                        : 'Cách bạn ${distanceKm!.toStringAsFixed(1)} km',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -268,6 +287,31 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                                     ),
                                   ),
                                 ),
+                                if (distanceKm != null &&
+                                    cleanLocation.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(7),
+                                      border: Border.all(
+                                        color: const Color(0xFFDBEAFE),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '${distanceKm.toStringAsFixed(1)} km',
+                                      style: const TextStyle(
+                                        color: _primary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ],
@@ -275,11 +319,12 @@ class _WorkerSavedJobsScreenState extends State<WorkerSavedJobsScreen> {
                       ),
                     ),
                     IconButton(
+                      tooltip: 'Bỏ lưu',
                       icon: const Icon(
                         Icons.favorite_rounded,
                         color: Colors.red,
                       ),
-                      onPressed: () => _unsaveJob(id, index),
+                      onPressed: () => _unsaveJob(parsedJob.id, index),
                     ),
                   ],
                 ),

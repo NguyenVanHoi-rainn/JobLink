@@ -1,6 +1,5 @@
 import {
   IsDateString,
-  IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
@@ -10,10 +9,10 @@ export class CreateWorkAppointmentDto {
   @IsDateString()
   appointmentDate: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(255)
-  location: string;
+  location?: string;
 
   @IsOptional()
   @IsString()

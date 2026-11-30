@@ -19,12 +19,21 @@ class EmployerCreateJobScreen extends StatefulWidget {
 class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
   static const Color _primary = Color(0xFF2563EB);
 
+  static const List<String> _quickSamplePrompts = [
+    'Tuyển 2 pha chế ca tối 18h-22h lương 30k/h tại Quận 1',
+    'Cần 3 phụ kho làm hành chính 8h-17h 350k/ngày tại Bình Thạnh',
+    'Tuyển 1 thu ngân cuối tuần 9h-18h lương 28k/h',
+  ];
+
   final _formKey = GlobalKey<FormState>();
 
+  final TextEditingController _aiPromptController = TextEditingController();
   final TextEditingController _titleController = TextEditingController();
+  final TextEditingController _headcountController =
+  TextEditingController(text: '1');
   final TextEditingController _descriptionController = TextEditingController();
   final TextEditingController _requirementsController =
-      TextEditingController();
+  TextEditingController();
   final TextEditingController _salaryController = TextEditingController();
   final TextEditingController _locationController = TextEditingController();
 
@@ -34,7 +43,6 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
   double? _longitude;
 
   List<Map<String, dynamic>> _categories = [];
-
   List<Map<String, dynamic>> _skills = [];
 
   final Set<String> _selectedSkillIds = {};
@@ -43,17 +51,18 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
   String? _categoryId;
   String _salaryType = 'HOURLY';
   String _shiftType = 'FLEXIBLE';
+  String? _workType;
+  String? _payoutFrequency;
+  String? _experienceLevel;
 
   TimeOfDay _startTime = const TimeOfDay(hour: 8, minute: 0);
   TimeOfDay _endTime = const TimeOfDay(hour: 17, minute: 0);
-
-  bool _urgent = false;
-  DateTime? _urgentUntil;
 
   bool _cvRequired = false;
   DateTime? _deadline;
 
   bool _loadingMeta = true;
+  bool _parsingAi = false;
   bool _submitting = false;
   String? _metaError;
 
@@ -65,7 +74,9 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
 
   @override
   void dispose() {
+    _aiPromptController.dispose();
     _titleController.dispose();
+    _headcountController.dispose();
     _descriptionController.dispose();
     _requirementsController.dispose();
     _salaryController.dispose();
@@ -98,6 +109,11 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
         _descriptionController.text = seed['description']?.toString() ?? '';
         _requirementsController.text = seed['requirements']?.toString() ?? '';
         _locationController.text = seed['location']?.toString() ?? '';
+
+        final rawHeadcount = int.tryParse(seed['headcount']?.toString() ?? '');
+        if (rawHeadcount != null && rawHeadcount >= 1) {
+          _headcountController.text = rawHeadcount.toString();
+        }
 
         final rawSalary = double.tryParse(seed['salary']?.toString() ?? '');
         if (rawSalary != null) {
@@ -163,6 +179,129 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
     }
   }
 
+  Future<void> _runAiQuickFill() async {
+    final prompt = _aiPromptController.text.trim();
+    if (prompt.isEmpty) {
+      _showMessage('Vui lòng nhập mô tả ngắn để AI tạo tin tuyển dụng');
+      return;
+    }
+    if (_parsingAi) return;
+
+    FocusScope.of(context).unfocus();
+    setState(() => _parsingAi = true);
+
+    try {
+      final parsed = await _service.quickParseJob(prompt);
+      if (!mounted) return;
+
+      setState(() {
+        final title = parsed['title']?.toString() ?? '';
+        if (title.isNotEmpty) _titleController.text = title;
+
+        final headcount = int.tryParse(parsed['headcount']?.toString() ?? '');
+        if (headcount != null && headcount >= 1) {
+          _headcountController.text = headcount.toString();
+        }
+
+        final description = parsed['description']?.toString() ?? '';
+        if (description.isNotEmpty) _descriptionController.text = description;
+
+        final requirements = parsed['requirements']?.toString() ?? '';
+        if (requirements.isNotEmpty) {
+          _requirementsController.text = requirements;
+        }
+
+        final salary = double.tryParse(parsed['salary']?.toString() ?? '');
+        if (salary != null && salary > 0) {
+          _salaryController.text = salary.round().toString();
+        }
+
+        final sType = parsed['salaryType']?.toString();
+        if (sType != null &&
+            const ['HOURLY', 'DAILY', 'SHIFT', 'MONTHLY', 'FIXED']
+                .contains(sType)) {
+          _salaryType = sType;
+        }
+
+        final shType = parsed['shiftType']?.toString();
+        if (shType != null &&
+            const ['MORNING', 'AFTERNOON', 'EVENING', 'NIGHT', 'FLEXIBLE']
+                .contains(shType)) {
+          _shiftType = shType;
+        }
+
+        final parsedStart = _parseTimeOfDay(parsed['startTime']?.toString());
+        if (parsedStart != null) _startTime = parsedStart;
+
+        final parsedEnd = _parseTimeOfDay(parsed['endTime']?.toString());
+        if (parsedEnd != null) _endTime = parsedEnd;
+
+        final workDays = parsed['workDays'];
+        if (workDays is List && workDays.isNotEmpty) {
+          _selectedWorkDays
+            ..clear()
+            ..addAll(
+              workDays
+                  .map((d) => d.toString())
+                  .where((d) => _days.containsKey(d)),
+            );
+        }
+
+        final locHint = parsed['locationHint']?.toString().trim();
+        if (locHint != null && locHint.isNotEmpty) {
+          _locationController.text = locHint;
+        }
+
+        final catId = parsed['categoryId']?.toString();
+        if (catId != null &&
+            _categories.any((c) => c['id']?.toString() == catId)) {
+          _categoryId = catId;
+        }
+
+        final skillIds = parsed['skillIds'];
+        if (skillIds is List) {
+          final validIds = skillIds
+              .map((id) => id.toString())
+              .where(
+                (id) => _skills.any((s) => s['id']?.toString() == id),
+          )
+              .toList();
+          if (validIds.isNotEmpty) {
+            _selectedSkillIds
+              ..clear()
+              ..addAll(validIds);
+          }
+        }
+
+        _workType = parsed['workType']?.toString();
+        _payoutFrequency = parsed['payoutFrequency']?.toString();
+        _experienceLevel = parsed['experienceLevel']?.toString();
+      });
+
+      _showMessage(
+        'AI đã tự điền biểu mẫu! Hãy kiểm tra lại địa điểm và bấm Đăng tin.',
+      );
+    } on DioException catch (e) {
+      _showMessage(_dioMessage(e) ?? 'Không thể phân tích nội dung bằng AI');
+    } catch (_) {
+      _showMessage('Không thể phân tích nội dung bằng AI');
+    } finally {
+      if (mounted) setState(() => _parsingAi = false);
+    }
+  }
+
+  TimeOfDay? _parseTimeOfDay(String? raw) {
+    if (raw == null || !raw.contains(':')) return null;
+    final parts = raw.split(':');
+    if (parts.length < 2) return null;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return null;
+    }
+    return TimeOfDay(hour: h, minute: m);
+  }
+
   Future<void> _pickStartTime() async {
     final selected = await showTimePicker(
       context: context,
@@ -197,25 +336,6 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
 
     setState(() {
       _deadline =
-          DateTime(selected.year, selected.month, selected.day, 23, 59, 59);
-    });
-  }
-
-  Future<void> _pickUrgentUntil() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: _urgentUntil ?? today.add(const Duration(days: 2)),
-      firstDate: today,
-      lastDate: today.add(const Duration(days: 30)),
-    );
-
-    if (selected == null || !mounted) return;
-
-    setState(() {
-      _urgentUntil =
           DateTime(selected.year, selected.month, selected.day, 23, 59, 59);
     });
   }
@@ -273,11 +393,6 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
       return;
     }
 
-    if (_urgent && _urgentUntil == null) {
-      _showMessage('Vui lòng chọn ngày kết thúc tuyển gấp');
-      return;
-    }
-
     final salary = double.tryParse(
       _salaryController.text.trim().replaceAll(',', '').replaceAll('.', ''),
     );
@@ -286,6 +401,8 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
       _showMessage('Mức lương không hợp lệ');
       return;
     }
+
+    final headcount = int.tryParse(_headcountController.text.trim()) ?? 1;
 
     setState(() => _submitting = true);
 
@@ -304,11 +421,13 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
         startTime: _formatTime(_startTime),
         endTime: _formatTime(_endTime),
         workDays: _orderedWorkDays(),
-        urgent: _urgent,
-        urgentUntil: _urgent ? _urgentUntil : null,
         cvRequired: _cvRequired,
         deadline: _deadline,
         skillIds: _selectedSkillIds.toList(),
+        headcount: headcount < 1 ? 1 : headcount,
+        workType: _workType,
+        payoutFrequency: _payoutFrequency,
+        experienceLevel: _experienceLevel,
       );
 
       if (publishAfterCreate) {
@@ -349,7 +468,8 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
 
       if (!mounted) return;
       _showMessage(
-          publishAfterCreate ? 'Đăng tin thành công' : 'Đã lưu bản nháp');
+        publishAfterCreate ? 'Đăng tin thành công' : 'Đã lưu bản nháp',
+      );
       Navigator.pop(context, true);
     } on DioException catch (e) {
       _showMessage(_dioMessage(e) ?? 'Không thể tạo tin tuyển dụng');
@@ -388,8 +508,11 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off_rounded,
-                size: 48, color: Colors.redAccent),
+            const Icon(
+              Icons.cloud_off_rounded,
+              size: 48,
+              color: Colors.redAccent,
+            ),
             const SizedBox(height: 12),
             Text(_metaError!, textAlign: TextAlign.center),
             const SizedBox(height: 14),
@@ -404,12 +527,144 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
     );
   }
 
+  Widget _buildAiQuickCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF1D4ED8), Color(0xFF2563EB)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF2563EB).withValues(alpha: 0.22),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.auto_awesome_rounded,
+                color: Colors.amberAccent,
+                size: 22,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Đăng tin siêu tốc 10 giây bằng AI',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Nhập 1 câu mô tả nhu cầu tuyển dụng, AI sẽ tự động điền chức danh, mức lương, ca làm và kỹ năng bên dưới.',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 12.5,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _aiPromptController,
+            enabled: !_parsingAi,
+            minLines: 2,
+            maxLines: 3,
+            textCapitalization: TextCapitalization.sentences,
+            style: const TextStyle(color: Colors.black87, fontSize: 13.5),
+            decoration: InputDecoration(
+              hintText:
+              'VD: Tuyển 2 nhân viên phục vụ ca tối 18h-22h lương 28k/h tại Quận 1',
+              hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.all(12),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: _quickSamplePrompts.map((sample) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ActionChip(
+                    label: Text(
+                      sample,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF1E3A8A),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    backgroundColor: Colors.white.withValues(alpha: 0.92),
+                    side: BorderSide.none,
+                    onPressed: _parsingAi
+                        ? null
+                        : () {
+                      _aiPromptController.text = sample;
+                    },
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: FilledButton.icon(
+              onPressed: _parsingAi ? null : _runAiQuickFill,
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: const Color(0xFF1D4ED8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: _parsingAi
+                  ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+                  : const Icon(Icons.bolt_rounded, size: 20),
+              label: Text(
+                _parsingAi ? 'AI đang phân tích...' : 'AI tự điền biểu mẫu',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildForm() {
     return Form(
       key: _formKey,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 30),
         children: [
+          _buildAiQuickCard(),
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -454,6 +709,23 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
               ),
               const SizedBox(height: 14),
               TextFormField(
+                controller: _headcountController,
+                keyboardType: TextInputType.number,
+                decoration: _inputDecoration(
+                  label: 'Số lượng cần tuyển *',
+                  icon: Icons.people_outline_rounded,
+                  suffix: 'người',
+                ),
+                validator: (value) {
+                  final n = int.tryParse((value ?? '').trim());
+                  if (n == null || n < 1) {
+                    return 'Số lượng tối thiểu là 1 người';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
                 controller: _descriptionController,
                 minLines: 4,
                 maxLines: 8,
@@ -479,7 +751,7 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
                   label: 'Yêu cầu ứng tuyển (không bắt buộc)',
                   icon: Icons.checklist_rounded,
                   helper:
-                      'Nêu kinh nghiệm, kỹ năng, chứng chỉ hoặc tiêu chí phù hợp.',
+                  'Nêu kinh nghiệm, kỹ năng, chứng chỉ hoặc tiêu chí phù hợp.',
                 ),
               ),
               const SizedBox(height: 12),
@@ -496,14 +768,9 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 7),
-              Text(
-                'Gợi ý mẫu tạo tại thiết bị, không dùng AI. Bạn sẽ xem lại '
-                'trước khi áp dụng và có thể chỉnh sửa trước khi đăng.',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
-              ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
+                key: ValueKey('cat_$_categoryId'),
                 initialValue: _categoryId,
                 isExpanded: true,
                 decoration: _inputDecoration(
@@ -559,6 +826,7 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
+                key: ValueKey('sal_$_salaryType'),
                 initialValue: _salaryType,
                 decoration: _inputDecoration(
                   label: 'Đơn vị lương *',
@@ -569,7 +837,10 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
                   DropdownMenuItem(value: 'DAILY', child: Text('Theo ngày')),
                   DropdownMenuItem(value: 'SHIFT', child: Text('Theo ca')),
                   DropdownMenuItem(value: 'MONTHLY', child: Text('Theo tháng')),
-                  DropdownMenuItem(value: 'FIXED', child: Text('Trọn công việc')),
+                  DropdownMenuItem(
+                    value: 'FIXED',
+                    child: Text('Trọn công việc'),
+                  ),
                 ],
                 onChanged: (value) {
                   if (value != null) setState(() => _salaryType = value);
@@ -642,6 +913,7 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
             subtitle: 'Khung giờ áp dụng cho các ngày đã chọn.',
             children: [
               DropdownButtonFormField<String>(
+                key: ValueKey('shift_$_shiftType'),
                 initialValue: _shiftType,
                 decoration: _inputDecoration(
                   label: 'Ca làm *',
@@ -649,7 +921,10 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
                 ),
                 items: const [
                   DropdownMenuItem(value: 'MORNING', child: Text('Ca sáng')),
-                  DropdownMenuItem(value: 'AFTERNOON', child: Text('Ca chiều')),
+                  DropdownMenuItem(
+                    value: 'AFTERNOON',
+                    child: Text('Ca chiều'),
+                  ),
                   DropdownMenuItem(value: 'EVENING', child: Text('Ca tối')),
                   DropdownMenuItem(value: 'NIGHT', child: Text('Ca đêm')),
                   DropdownMenuItem(value: 'FLEXIBLE', child: Text('Linh hoạt')),
@@ -708,55 +983,14 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
           ),
           const SizedBox(height: 14),
           _section(
-            title: 'Tuyển gấp',
-            children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _urgent,
-                activeThumbColor: const Color(0xFFEA580C),
-                title: const Text(
-                  'Đánh dấu tuyển gấp',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: const Text(
-                    'Tin sẽ được ưu tiên trong mục Tuyển gấp của Worker.'),
-                secondary: const Icon(
-                  Icons.local_fire_department_rounded,
-                  color: Color(0xFFEA580C),
-                ),
-                onChanged: (value) {
-                  setState(() {
-                    _urgent = value;
-                    if (!value) _urgentUntil = null;
-                  });
-                },
-              ),
-              if (_urgent) ...[
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.timer_outlined),
-                  title: const Text('Tuyển gấp đến *',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    _urgentUntil == null
-                        ? 'Chọn ngày kết thúc'
-                        : _formatDate(_urgentUntil!),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: _pickUrgentUntil,
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 14),
-          _section(
             title: 'Yêu cầu ứng tuyển',
             children: [
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Yêu cầu CV',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text(
+                  'Yêu cầu CV',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
                 subtitle: const Text('Worker phải chọn CV khi ứng tuyển'),
                 value: _cvRequired,
                 activeThumbColor: _primary,
@@ -766,8 +1000,10 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.event_outlined),
-                title: const Text('Hạn ứng tuyển',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text(
+                  'Hạn ứng tuyển',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
                 subtitle: Text(
                   _deadline == null
                       ? 'Không bắt buộc'
@@ -792,8 +1028,10 @@ class _EmployerCreateJobScreenState extends State<EmployerCreateJobScreen> {
             subtitle: 'Không bắt buộc',
             children: [
               if (_skills.isEmpty)
-                Text('Chưa có kỹ năng.',
-                    style: TextStyle(color: Colors.grey.shade600))
+                Text(
+                  'Chưa có kỹ năng.',
+                  style: TextStyle(color: Colors.grey.shade600),
+                )
               else
                 Wrap(
                   spacing: 8,
@@ -946,8 +1184,10 @@ class _TimeSelector extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Text(title,
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+          Text(
+            title,
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+          ),
           const SizedBox(height: 3),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,

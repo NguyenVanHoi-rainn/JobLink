@@ -124,6 +124,7 @@ class WorkerProfile {
   final String? fullName;
   final String? phone;
   final String? bio;
+  final String? avatarUrl;
 
   final String? searchArea;
 
@@ -149,6 +150,7 @@ class WorkerProfile {
     this.fullName,
     this.phone,
     this.bio,
+    this.avatarUrl,
     this.searchArea,
     this.latitude,
     this.longitude,
@@ -173,6 +175,8 @@ class WorkerProfile {
       phone: _nullableText(json['phone']),
 
       bio: _nullableText(json['bio']),
+
+      avatarUrl: _nullableText(json['avatarUrl']),
 
       searchArea: _nullableText(json['searchArea']),
 

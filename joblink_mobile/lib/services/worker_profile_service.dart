@@ -92,6 +92,21 @@ class WorkerProfileService {
     await _dio.delete('/workers/me/cvs/$cvId');
   }
 
+  Future<WorkerProfile> uploadAvatar(String path, String fileName) async {
+    if (path.isEmpty) {
+      throw StateError('Không đọc được file ảnh đã chọn');
+    }
+
+    final response = await _dio.patch(
+      '/workers/me/avatar',
+      data: FormData.fromMap({
+        'file': await MultipartFile.fromFile(path, filename: fileName),
+      }),
+    );
+
+    return WorkerProfile.fromJson(_extractMap(response.data));
+  }
+
   String? _nullableText(String? value) {
     if (value == null) {
       return null;

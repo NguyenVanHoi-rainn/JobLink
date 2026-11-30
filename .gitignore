@@ -123,6 +123,7 @@ Thumbs.db
 /test-cv.pdf
 /test.pdf
 /test-image.png
+/backup_joblink.sql
 
 # Postman environments may contain JWT/token
 /postman/*environment*.json

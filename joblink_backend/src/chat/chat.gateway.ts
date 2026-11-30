@@ -10,10 +10,7 @@ import {
 
 import { JwtService } from '@nestjs/jwt';
 
-import {
-  Server,
-  Socket,
-} from 'socket.io';
+import { Server, Socket } from 'socket.io';
 
 import { ChatService } from './chat.service.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
@@ -24,51 +21,30 @@ import { SendMessageDto } from './dto/send-message.dto.js';
     origin: '*',
   },
 })
-export class ChatGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
-{
+export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
-  /**
-   * Một user có thể mở nhiều socket cùng lúc
-   * (ví dụ app reconnect hoặc nhiều thiết bị).
-   * Chỉ báo offline khi socket cuối cùng của user đóng.
-   */
-  private readonly onlineSocketsByUser =
-    new Map<string, Set<string>>();
+  private readonly onlineSocketsByUser = new Map<string, Set<string>>();
 
   constructor(
-    private readonly jwtService:
-      JwtService,
-
-    private readonly chatService:
-      ChatService,
+    private readonly jwtService: JwtService,
+    private readonly chatService: ChatService,
   ) {}
 
   // ============================
   // CONNECTION / PRESENCE
   // ============================
 
-  async handleConnection(
-    client: Socket,
-  ) {
+  async handleConnection(client: Socket) {
     try {
-      let token =
-        client.handshake.auth?.token;
+      let token = client.handshake.auth?.token;
 
       if (!token) {
-        const authorization =
-          client.handshake.headers
-            .authorization;
+        const authorization = client.handshake.headers.authorization;
 
-        if (
-          authorization?.startsWith(
-            'Bearer ',
-          )
-        ) {
-          token =
-            authorization.substring(7);
+        if (authorization?.startsWith('Bearer ')) {
+          token = authorization.substring(7);
         }
       }
 
@@ -77,104 +53,57 @@ export class ChatGateway
         return;
       }
 
-      const payload =
-        await this.jwtService
-          .verifyAsync(token);
+      const payload = await this.jwtService.verifyAsync(token);
 
       client.data.user = payload;
 
+      // Join phòng cá nhân để nhận cuộc gọi đến ở bất kỳ màn hình nào
+      await client.join(`user:${payload.sub}`);
+
       const conversationIds =
-        await this.chatService
-          .getConversationIdsForUser(
-            payload.sub,
-          );
+        await this.chatService.getConversationIdsForUser(payload.sub);
 
-      client.data.conversationIds =
-        conversationIds;
+      client.data.conversationIds = conversationIds;
 
-      for (
-        const conversationId
-        of conversationIds
-      ) {
-        await client.join(
-          `conversation:${conversationId}`,
-        );
+      for (const conversationId of conversationIds) {
+        await client.join(`conversation:${conversationId}`);
       }
 
-      const becameOnline =
-        this.addOnlineSocket(
-          payload.sub,
-          client.id,
-        );
+      const becameOnline = this.addOnlineSocket(payload.sub, client.id);
 
       if (becameOnline) {
-        this.emitPresenceToConversations(
-          conversationIds,
-          payload.sub,
-          true,
-        );
+        this.emitPresenceToConversations(conversationIds, payload.sub, true);
       }
     } catch {
       client.disconnect();
     }
   }
 
-  async handleDisconnect(
-    client: Socket,
-  ) {
-    const userId =
-      client.data.user?.sub as
-        | string
-        | undefined;
+  async handleDisconnect(client: Socket) {
+    const userId = client.data.user?.sub as string | undefined;
 
     if (!userId) {
       return;
     }
 
-    const conversationIds =
-      Array.isArray(
-        client.data.conversationIds,
-      )
-        ? (client.data
-            .conversationIds as string[])
-        : await this.chatService
-            .getConversationIdsForUser(
-              userId,
-            )
-            .catch(() => []);
+    const conversationIds = Array.isArray(client.data.conversationIds)
+      ? (client.data.conversationIds as string[])
+      : await this.chatService
+          .getConversationIdsForUser(userId)
+          .catch(() => []);
 
-    // Nếu mất kết nối khi đang gõ,
-    // phía còn lại phải tắt "đang nhập...".
-    for (
-      const conversationId
-      of conversationIds
-    ) {
-      this.server
-        .to(
-          `conversation:${conversationId}`,
-        )
-        .emit(
-          'typing',
-          {
-            conversationId,
-            userId,
-            isTyping: false,
-          },
-        );
+    for (const conversationId of conversationIds) {
+      this.server.to(`conversation:${conversationId}`).emit('typing', {
+        conversationId,
+        userId,
+        isTyping: false,
+      });
     }
 
-    const becameOffline =
-      this.removeOnlineSocket(
-        userId,
-        client.id,
-      );
+    const becameOffline = this.removeOnlineSocket(userId, client.id);
 
     if (becameOffline) {
-      this.emitPresenceToConversations(
-        conversationIds,
-        userId,
-        false,
-      );
+      this.emitPresenceToConversations(conversationIds, userId, false);
     }
   }
 
@@ -182,40 +111,25 @@ export class ChatGateway
   // JOIN CONVERSATION
   // ============================
 
-  @SubscribeMessage(
-    'joinConversation',
-  )
+  @SubscribeMessage('joinConversation')
   async joinConversation(
-    @ConnectedSocket()
-    client: Socket,
-
+    @ConnectedSocket() client: Socket,
     @MessageBody()
     data: {
       conversationId: string;
     },
   ) {
-    const user =
-      client.data.user;
+    const user = client.data.user;
 
-    await this.chatService
-      .assertMember(
-        user.sub,
-        data.conversationId,
-      );
+    await this.chatService.assertMember(user.sub, data.conversationId);
 
-    await client.join(
-      `conversation:${data.conversationId}`,
-    );
+    await client.join(`conversation:${data.conversationId}`);
 
-    await this.emitPresenceSnapshot(
-      client,
-      data.conversationId,
-    );
+    await this.emitPresenceSnapshot(client, data.conversationId);
 
     return {
       success: true,
-      conversationId:
-        data.conversationId,
+      conversationId: data.conversationId,
     };
   }
 
@@ -225,41 +139,22 @@ export class ChatGateway
 
   @SubscribeMessage('typing')
   async typing(
-    @ConnectedSocket()
-    client: Socket,
-
+    @ConnectedSocket() client: Socket,
     @MessageBody()
     data: {
       conversationId: string;
       isTyping: boolean;
     },
   ) {
-    const user =
-      client.data.user;
+    const user = client.data.user;
 
-    await this.chatService
-      .assertMember(
-        user.sub,
-        data.conversationId,
-      );
+    await this.chatService.assertMember(user.sub, data.conversationId);
 
-    // Gửi cho người khác trong room,
-    // không gửi ngược lại chính socket đang gõ.
-    client
-      .to(
-        `conversation:${data.conversationId}`,
-      )
-      .emit(
-        'typing',
-        {
-          conversationId:
-            data.conversationId,
-          userId:
-            user.sub,
-          isTyping:
-            data.isTyping === true,
-        },
-      );
+    client.to(`conversation:${data.conversationId}`).emit('typing', {
+      conversationId: data.conversationId,
+      userId: user.sub,
+      isTyping: data.isTyping === true,
+    });
 
     return {
       success: true,
@@ -270,59 +165,160 @@ export class ChatGateway
   // SEND MESSAGE
   // ============================
 
-  @SubscribeMessage(
-    'sendMessage',
-  )
+  @SubscribeMessage('sendMessage')
   async sendMessage(
-    @ConnectedSocket()
-    client: Socket,
-
+    @ConnectedSocket() client: Socket,
     @MessageBody()
     data: SendMessageDto & {
       conversationId: string;
     },
   ) {
-    const user =
-      client.data.user;
+    const user = client.data.user;
 
-    const message =
-      await this.chatService
-        .sendMessage(
-          user.sub,
-          data.conversationId,
-          data,
-        );
-
-    this.emitNewMessage(
+    const message = await this.chatService.sendMessage(
+      user.sub,
       data.conversationId,
-      message,
+      data,
     );
 
+    this.emitNewMessage(data.conversationId, message);
+
     return message;
+  }
+
+  // ============================
+  // VOICE CALL SIGNALING
+  // ============================
+
+  @SubscribeMessage('call:invite')
+  async handleCallInvite(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    data: {
+      conversationId: string;
+      callId: string;
+      targetUserId?: string;
+      callerName: string;
+      callerAvatarUrl?: string | null;
+      callerAvatar?: string | null;
+      jobTitle?: string | null;
+    },
+  ) {
+    const user = client.data.user;
+    await this.chatService.assertMember(user.sub, data.conversationId);
+
+    if (
+      data.targetUserId &&
+      !this.onlineSocketsByUser.has(data.targetUserId)
+    ) {
+      client.emit('call:unavailable', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        targetUserId: data.targetUserId,
+      });
+      return { success: false, reason: 'unavailable' };
+    }
+
+    client.emit('call:ringing', {
+      conversationId: data.conversationId,
+      callId: data.callId,
+    });
+
+    const incomingPayload = {
+      conversationId: data.conversationId,
+      callId: data.callId,
+      callerId: user.sub,
+      callerName: data.callerName,
+      callerAvatarUrl: data.callerAvatarUrl ?? data.callerAvatar ?? null,
+      jobTitle: data.jobTitle ?? null,
+    };
+
+    if (data.targetUserId) {
+      this.server
+        .to(`user:${data.targetUserId}`)
+        .emit('call:incoming', incomingPayload);
+    } else {
+      client
+        .to(`conversation:${data.conversationId}`)
+        .emit('call:incoming', incomingPayload);
+    }
+
+    return { success: true };
+  }
+
+  @SubscribeMessage('call:respond')
+  async handleCallRespond(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    data: {
+      conversationId: string;
+      callId: string;
+      callerId?: string;
+      accepted: boolean;
+      reason?: string;
+    },
+  ) {
+    const user = client.data.user;
+    await this.chatService.assertMember(user.sub, data.conversationId);
+
+    const eventName = data.accepted === true ? 'call:accepted' : 'call:rejected';
+    const payload = {
+      conversationId: data.conversationId,
+      callId: data.callId,
+      responderId: user.sub,
+      reason: data.reason,
+    };
+
+    if (data.callerId) {
+      this.server.to(`user:${data.callerId}`).emit(eventName, payload);
+    } else {
+      client.to(`conversation:${data.conversationId}`).emit(eventName, payload);
+    }
+
+    return { success: true };
+  }
+
+  @SubscribeMessage('call:end')
+  async handleCallEnd(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    data: {
+      conversationId: string;
+      callId: string;
+      targetUserId?: string;
+      reason?: string;
+      durationSeconds?: number;
+    },
+  ) {
+    const user = client.data.user;
+    await this.chatService.assertMember(user.sub, data.conversationId);
+
+    const payload = {
+      conversationId: data.conversationId,
+      callId: data.callId,
+      endedBy: user.sub,
+      reason: data.reason ?? 'hangup',
+      durationSeconds: data.durationSeconds ?? 0,
+    };
+
+    if (data.targetUserId) {
+      this.server.to(`user:${data.targetUserId}`).emit('call:ended', payload);
+    } else {
+      client.to(`conversation:${data.conversationId}`).emit('call:ended', payload);
+    }
+
+    return { success: true };
   }
 
   // ============================
   // PUBLIC HELPERS
   // ============================
 
-  emitNewMessage(
-    conversationId: string,
-    message: unknown,
-  ) {
-    this.server
-      .to(
-        `conversation:${conversationId}`,
-      )
-      .emit(
-        'newMessage',
-        message,
-      );
+  emitNewMessage(conversationId: string, message: unknown) {
+    this.server.to(`conversation:${conversationId}`).emit('newMessage', message);
   }
 
-  emitMessageUpdated(
-    conversationId: string,
-    message: unknown,
-  ) {
+  emitMessageUpdated(conversationId: string, message: unknown) {
     this.server
       .to(`conversation:${conversationId}`)
       .emit('messageUpdated', message);
@@ -333,43 +329,25 @@ export class ChatGateway
     userId: string,
     lastReadAt: Date,
   ) {
-    this.server
-      .to(
-        `conversation:${conversationId}`,
-      )
-      .emit(
-        'conversationRead',
-        {
-          conversationId,
-          userId,
-          lastReadAt:
-            lastReadAt.toISOString(),
-        },
-      );
+    this.server.to(`conversation:${conversationId}`).emit('conversationRead', {
+      conversationId,
+      userId,
+      lastReadAt: lastReadAt.toISOString(),
+    });
   }
 
   // ============================
   // PRESENCE HELPERS
   // ============================
 
-  private addOnlineSocket(
-    userId: string,
-    socketId: string,
-  ) {
-    let sockets =
-      this.onlineSocketsByUser
-        .get(userId);
+  private addOnlineSocket(userId: string, socketId: string) {
+    let sockets = this.onlineSocketsByUser.get(userId);
 
-    const wasOffline =
-      !sockets ||
-      sockets.size === 0;
+    const wasOffline = !sockets || sockets.size === 0;
 
     if (!sockets) {
       sockets = new Set<string>();
-      this.onlineSocketsByUser.set(
-        userId,
-        sockets,
-      );
+      this.onlineSocketsByUser.set(userId, sockets);
     }
 
     sockets.add(socketId);
@@ -377,13 +355,8 @@ export class ChatGateway
     return wasOffline;
   }
 
-  private removeOnlineSocket(
-    userId: string,
-    socketId: string,
-  ) {
-    const sockets =
-      this.onlineSocketsByUser
-        .get(userId);
+  private removeOnlineSocket(userId: string, socketId: string) {
+    const sockets = this.onlineSocketsByUser.get(userId);
 
     if (!sockets) {
       return false;
@@ -395,8 +368,7 @@ export class ChatGateway
       return false;
     }
 
-    this.onlineSocketsByUser
-      .delete(userId);
+    this.onlineSocketsByUser.delete(userId);
 
     return true;
   }
@@ -406,22 +378,12 @@ export class ChatGateway
     userId: string,
     isOnline: boolean,
   ) {
-    for (
-      const conversationId
-      of conversationIds
-    ) {
-      this.server
-        .to(
-          `conversation:${conversationId}`,
-        )
-        .emit(
-          'presence',
-          {
-            conversationId,
-            userId,
-            isOnline,
-          },
-        );
+    for (const conversationId of conversationIds) {
+      this.server.to(`conversation:${conversationId}`).emit('presence', {
+        conversationId,
+        userId,
+        isOnline,
+      });
     }
   }
 
@@ -429,39 +391,21 @@ export class ChatGateway
     client: Socket,
     conversationId: string,
   ) {
-    const room =
-      `conversation:${conversationId}`;
+    const room = `conversation:${conversationId}`;
 
-    const sockets =
-      await this.server
-        .in(room)
-        .fetchSockets();
+    const sockets = await this.server.in(room).fetchSockets();
 
-    const onlineUserIds =
-      [
-        ...new Set(
-          sockets
-            .map(
-              (socket) =>
-                socket.data.user?.sub as
-                  | string
-                  | undefined,
-            )
-            .filter(
-              (
-                userId,
-              ): userId is string =>
-                Boolean(userId),
-            ),
-        ),
-      ];
+    const onlineUserIds = [
+      ...new Set(
+        sockets
+          .map((socket) => socket.data.user?.sub as string | undefined)
+          .filter((userId): userId is string => Boolean(userId)),
+      ),
+    ];
 
-    client.emit(
-      'presenceSnapshot',
-      {
-        conversationId,
-        onlineUserIds,
-      },
-    );
+    client.emit('presenceSnapshot', {
+      conversationId,
+      onlineUserIds,
+    });
   }
 }

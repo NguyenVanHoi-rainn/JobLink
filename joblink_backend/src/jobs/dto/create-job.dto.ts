@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsDateString,
   IsIn,
+  IsInt,
   IsMilitaryTime,
   IsNotEmpty,
   IsNumber,
@@ -11,11 +12,10 @@ import {
   IsPositive,
   IsString,
   IsUUID,
+  Min,
 } from 'class-validator';
 
-import {
-  Type,
-} from 'class-transformer';
+import { Type } from 'class-transformer';
 
 export type SalaryTypeDto =
   | 'HOURLY'
@@ -87,13 +87,7 @@ export class CreateJobDto {
   @IsPositive()
   salary: number;
 
-  @IsIn([
-    'HOURLY',
-    'DAILY',
-    'SHIFT',
-    'MONTHLY',
-    'FIXED',
-  ])
+  @IsIn(['HOURLY', 'DAILY', 'SHIFT', 'MONTHLY', 'FIXED'])
   salaryType: SalaryTypeDto;
 
   // =====================================================
@@ -118,13 +112,7 @@ export class CreateJobDto {
   // WORK SCHEDULE
   // =====================================================
 
-  @IsIn([
-    'MORNING',
-    'AFTERNOON',
-    'EVENING',
-    'NIGHT',
-    'FLEXIBLE',
-  ])
+  @IsIn(['MORNING', 'AFTERNOON', 'EVENING', 'NIGHT', 'FLEXIBLE'])
   shiftType: ShiftTypeDto;
 
   @IsMilitaryTime()
@@ -152,18 +140,6 @@ export class CreateJobDto {
   workDays: JobDayOfWeekDto[];
 
   // =====================================================
-  // URGENT
-  // =====================================================
-
-  @IsOptional()
-  @IsBoolean()
-  urgent?: boolean;
-
-  @IsOptional()
-  @IsDateString()
-  urgentUntil?: string;
-
-  // =====================================================
   // CV
   // =====================================================
 
@@ -180,31 +156,29 @@ export class CreateJobDto {
   deadline?: string;
 
   // =====================================================
-  // SKILLS
+  // SKILLS (CHỌN CÓ SẴN HOẶC TỰ TẠO THÊM)
   // =====================================================
 
   @IsOptional()
   @IsArray()
   @ArrayUnique()
-  @IsUUID(
-    '4',
-    {
-      each: true,
-    },
-  )
+  @IsUUID('4', {
+    each: true,
+  })
   skillIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
+  customSkills?: string[];
 
   // ====================================================
   // WORK TYPE & SHIFT
   // ====================================================
 
   @IsOptional()
-  @IsIn([
-    'PART_TIME',
-    'FULL_TIME',
-    'TEMPORARY',
-    'INTERNSHIP',
-  ])
+  @IsIn(['PART_TIME', 'FULL_TIME', 'TEMPORARY', 'INTERNSHIP'])
   workType?: WorkTypeDto;
 
   @IsOptional()
@@ -216,11 +190,7 @@ export class CreateJobDto {
   // ====================================================
 
   @IsOptional()
-  @IsIn([
-    'AFTER_SHIFT',
-    'WEEKLY',
-    'MONTHLY',
-  ])
+  @IsIn(['AFTER_SHIFT', 'WEEKLY', 'MONTHLY'])
   payoutFrequency?: PayoutFrequencyDto;
 
   @IsOptional()
@@ -232,7 +202,7 @@ export class CreateJobDto {
   contactPhone?: string;
 
   // ====================================================
-  // EXPERIENCE & BENEFITS
+  // EXPERIENCE & BENEFITS & HEADCOUNT
   // ====================================================
 
   @IsOptional()
@@ -248,4 +218,10 @@ export class CreateJobDto {
   @IsOptional()
   @IsString()
   benefits?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  headcount?: number;
 }

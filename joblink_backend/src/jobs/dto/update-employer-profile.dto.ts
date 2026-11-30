@@ -6,6 +6,7 @@ import {
   IsString,
   MaxLength,
   IsUrl,
+  Matches,
   ValidateIf,
 } from 'class-validator';
 import { EmployerType } from '../../generated/prisma/client.js';
@@ -44,8 +45,10 @@ export class UpdateEmployerProfileDto {
   @IsOptional()
   @ValidateIf((_, value: string | null | undefined) => value !== '')
   @IsString()
-  @IsUrl()
-  logoUrl?: string;
+  @Matches(/^(https?:\/\/.+|\/?uploads\/.+)$/, {
+    message: 'avatarUrl phải là đường dẫn ảnh hợp lệ',
+  })
+  avatarUrl?: string;
 
   @IsOptional()
   @IsString()

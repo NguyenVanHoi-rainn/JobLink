@@ -25,7 +25,21 @@ class WorkAppointment {
 
   bool get isPending => status == 'PENDING';
   bool get isConfirmed => status == 'CONFIRMED';
+  bool get isDeclined => status == 'DECLINED';
+  bool get isCancelled => status == 'CANCELLED';
+  bool get isCompleted => status == 'COMPLETED';
+  bool get isNoShow => status == 'NO_SHOW';
   bool get isUpcoming => appointmentDate.isAfter(DateTime.now());
+
+  String get formattedDateTime {
+    final local = appointmentDate.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final year = local.year.toString();
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$day/$month/$year • $hour:$minute';
+  }
 
   factory WorkAppointment.fromJson(Map<String, dynamic> json) {
     final application = _mapOf(json['application']);
@@ -37,17 +51,21 @@ class WorkAppointment {
         : _mapOf(json['employer']);
 
     final rawDate = json['appointmentDate'] ?? json['appointment_date'];
-    final appointmentDate = DateTime.tryParse(rawDate?.toString() ?? '') ?? DateTime.now();
+    final appointmentDate =
+        DateTime.tryParse(rawDate?.toString() ?? '') ?? DateTime.now();
 
     final rawWorkDays = (job['workDays'] ?? json['workDays']) as List?;
 
     return WorkAppointment(
       id: json['id']?.toString() ?? '',
       appointmentDate: appointmentDate.toLocal(),
-      location: json['location']?.toString() ?? job['location']?.toString() ?? '',
+      location:
+      json['location']?.toString() ?? job['location']?.toString() ?? '',
       status: json['status']?.toString() ?? 'PENDING',
       jobTitle: (job['title'] ?? json['jobTitle'])?.toString() ?? 'Công việc',
-      companyName: (employer['companyName'] ?? json['companyName'])?.toString() ?? 'Nhà tuyển dụng',
+      companyName:
+      (employer['companyName'] ?? json['companyName'])?.toString() ??
+          'Nhà tuyển dụng',
       workDays: rawWorkDays?.map((day) => day.toString()).toList() ?? const [],
       startTime: _timeOfDay(job['startTime'] ?? json['startTime']),
       endTime: _timeOfDay(job['endTime'] ?? json['endTime']),
