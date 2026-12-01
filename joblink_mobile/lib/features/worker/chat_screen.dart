@@ -109,6 +109,22 @@ class _ChatScreenState extends State<ChatScreen> {
     return 'Ai đó';
   }
 
+  String? _avatarUrlForUser(String userId) {
+    for (final member in conversation.members) {
+      if (member.userId == userId) {
+        final avatar = member.avatarUrl;
+        if (avatar != null && avatar.isNotEmpty) {
+          return avatar;
+        }
+        break;
+      }
+    }
+    if (conversation.type == 'PRIVATE' && userId != _currentUserId) {
+      return _conversationAvatarUrl;
+    }
+    return null;
+  }
+
   String? get _typingStatusText {
     if (_typingUserIds.isEmpty) return null;
     final names = _typingUserIds.map(_displayNameForUser).toList();
@@ -2064,10 +2080,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final workLocation =
         conversation.defaultAppointmentLocation ?? conversation.jobLocation;
-    final hasJobTitle =
-        conversation.jobTitle != null && conversation.jobTitle!.trim().isNotEmpty;
-    final hasLocation =
-        workLocation != null && workLocation.trim().isNotEmpty;
+    final hasJobTitle = conversation.jobTitle != null &&
+        conversation.jobTitle!.trim().isNotEmpty;
+    final hasLocation = workLocation != null && workLocation.trim().isNotEmpty;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -2780,6 +2795,14 @@ class _ChatScreenState extends State<ChatScreen> {
                 final replyMessage =
                 _findReplyMessage(message.replyToId);
                 final mine = message.senderId == _currentUserId;
+                final prevMessage =
+                index > 0 ? _messages[index - 1] : null;
+                final showSenderAvatar = !mine &&
+                    (prevMessage == null ||
+                        prevMessage.senderId != message.senderId ||
+                        prevMessage.messageType == 'CALL_LOG');
+                final senderAvatarUrl =
+                mine ? null : _avatarUrlForUser(message.senderId);
                 final receiptText = mine && _isLastOwnMessage(index)
                     ? _getReceiptText(message)
                     : null;
@@ -2792,9 +2815,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   currentUserId: _currentUserId,
                   replyMessage: replyMessage,
                   mine: mine,
+                  showSenderAvatar: showSenderAvatar,
+                  senderAvatarUrl: senderAvatarUrl,
                   highlighted: index == highlightedMessageIndex,
                   receiptText: receiptText,
-                  showSenderName: conversation.type != 'PRIVATE',
+                  showSenderName: conversation.type != 'PRIVATE' &&
+                      showSenderAvatar,
                   attachmentUrl: message.fileUrl == null
                       ? null
                       : _chatService
@@ -3268,6 +3294,8 @@ class _MessageBubble extends StatelessWidget {
     required this.message,
     required this.currentUserId,
     required this.mine,
+    required this.showSenderAvatar,
+    required this.senderAvatarUrl,
     required this.showSenderName,
     required this.replyMessage,
     required this.attachmentUrl,
@@ -3285,6 +3313,8 @@ class _MessageBubble extends StatelessWidget {
   final ChatMessage? replyMessage;
 
   final bool mine;
+  final bool showSenderAvatar;
+  final String? senderAvatarUrl;
   final bool showSenderName;
   final bool highlighted;
 
@@ -3298,8 +3328,37 @@ class _MessageBubble extends StatelessWidget {
   final bool isRespondingAppointment;
   final ValueChanged<String> onRespondAppointment;
 
+  Widget _wrapWithSenderAvatar(Widget bubble) {
+    if (mine) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: bubble,
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.only(top: showSenderAvatar ? 4 : 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showSenderAvatar)
+            AppAvatar(
+              imageUrl: senderAvatarUrl,
+              name: message.senderName,
+              radius: 15,
+            )
+          else
+            const SizedBox(width: 30),
+          const SizedBox(width: 8),
+          Flexible(child: bubble),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
     final isAppointment =
         message.recalledAt == null && message.messageType == 'APPOINTMENT_CARD';
     final isCallLog =
@@ -3310,15 +3369,18 @@ class _MessageBubble extends StatelessWidget {
         message.replyToId == null &&
         (!showSenderName || mine);
 
+    final maxBubbleWidth = mine
+        ? (isAppointment ? 315.0 : 290.0)
+        : (screenWidth - 78).clamp(210.0, isAppointment ? 285.0 : 260.0);
+
     if (isCallLog) {
       final rawText = (message.content ?? '📞 Cuộc gọi thoại')
           .replaceFirst(RegExp(r'^📞\s*'), '');
       final isMissed = rawText.toLowerCase().contains('nhỡ') ||
           rawText.toLowerCase().contains('từ chối');
 
-      return Align(
-        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
+      return _wrapWithSenderAvatar(
+        Container(
           margin: const EdgeInsets.only(bottom: 9),
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
           decoration: BoxDecoration(
@@ -3359,27 +3421,29 @@ class _MessageBubble extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 9),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    rawText,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      rawText,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    message.timeText,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: Colors.grey.shade500,
+                    const SizedBox(height: 1),
+                    Text(
+                      message.timeText,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: Colors.grey.shade500,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -3388,9 +3452,8 @@ class _MessageBubble extends StatelessWidget {
     }
 
     if (isCleanImage) {
-      return Align(
-        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: GestureDetector(
+      return _wrapWithSenderAvatar(
+        GestureDetector(
           onLongPress: onManage,
           child: Container(
             margin: const EdgeInsets.only(bottom: 9),
@@ -3452,12 +3515,11 @@ class _MessageBubble extends StatelessWidget {
       );
     }
 
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
+    return _wrapWithSenderAvatar(
+      GestureDetector(
         onLongPress: onManage,
         child: Container(
-          constraints: BoxConstraints(maxWidth: isAppointment ? 315 : 290),
+          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
           margin: const EdgeInsets.only(bottom: 9),
           padding: const EdgeInsets.fromLTRB(13, 9, 13, 7),
           decoration: BoxDecoration(

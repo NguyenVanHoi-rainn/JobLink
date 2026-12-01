@@ -135,6 +135,9 @@ class WorkerProfile {
   final String? preferredSalaryType;
   final int? maxDistanceKm;
 
+  final bool isAvailableNow;
+  final DateTime? availableUntil;
+
   final List<WorkerOption> skills;
   final List<WorkerOption> categories;
 
@@ -157,6 +160,8 @@ class WorkerProfile {
     this.preferredMinSalary,
     this.preferredSalaryType,
     this.maxDistanceKm,
+    this.isAvailableNow = false,
+    this.availableUntil,
     required this.skills,
     required this.categories,
     required this.availabilities,
@@ -169,44 +174,32 @@ class WorkerProfile {
       id: json['id']?.toString() ?? '',
       userId: json['userId']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
-
       fullName: _nullableText(json['fullName']),
-
       phone: _nullableText(json['phone']),
-
       bio: _nullableText(json['bio']),
-
       avatarUrl: _nullableText(json['avatarUrl']),
-
       searchArea: _nullableText(json['searchArea']),
-
       latitude: _toDouble(json['latitude']),
-
       longitude: _toDouble(json['longitude']),
-
       preferredMinSalary: _toDouble(json['preferredMinSalary']),
-
       preferredSalaryType: _nullableText(json['preferredSalaryType']),
-
       maxDistanceKm: _toInt(json['maxDistanceKm']),
-
+      isAvailableNow: json['isAvailableNow'] == true,
+      availableUntil:
+      DateTime.tryParse(json['availableUntil']?.toString() ?? ''),
       skills: _parseOptions(json['skills']),
-
       categories: _parseOptions(json['categories']),
-
       availabilities: _parseAvailabilities(json['availabilities']),
-
       cvs: _parseCvs(json['cvs']),
-
       aiProfile: json['aiProfile'] is Map
           ? WorkerAiProfile.fromJson(
-              Map<String, dynamic>.from(json['aiProfile'] as Map),
-            )
+        Map<String, dynamic>.from(json['aiProfile'] as Map),
+      )
           : const WorkerAiProfile(
-              ready: false,
-              completionPercent: 0,
-              missingFields: [],
-            ),
+        ready: false,
+        completionPercent: 0,
+        missingFields: [],
+      ),
     );
   }
 
@@ -254,7 +247,7 @@ class WorkerProfile {
     }
 
     return value
-        .whereType<Map>()
+        .whereType()
         .map((item) => WorkerOption.fromJson(Map<String, dynamic>.from(item)))
         .where((item) => item.id.isNotEmpty)
         .toList();
@@ -266,11 +259,11 @@ class WorkerProfile {
     }
 
     return value
-        .whereType<Map>()
+        .whereType()
         .map(
           (item) =>
-              WorkerAvailability.fromJson(Map<String, dynamic>.from(item)),
-        )
+          WorkerAvailability.fromJson(Map<String, dynamic>.from(item)),
+    )
         .toList();
   }
 
@@ -280,7 +273,7 @@ class WorkerProfile {
     }
 
     return value
-        .whereType<Map>()
+        .whereType()
         .map((item) => WorkerCv.fromJson(Map<String, dynamic>.from(item)))
         .where((item) => item.id.isNotEmpty)
         .toList();

@@ -508,19 +508,16 @@ class _EmployerMessagesScreenState extends State<EmployerMessagesScreen> {
     return ColoredBox(
       color: _background,
       child: SafeArea(
+        bottom: false,
         child: Column(
           children: [
-            // TOP WHITE HEADER + SEARCH + FILTER PILLS
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-              ),
+            // SEARCH + FILTER PILLS
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_multiSelectMode)
+                  if (_multiSelectMode) ...[
                     Row(
                       children: [
                         IconButton(
@@ -545,7 +542,7 @@ class _EmployerMessagesScreenState extends State<EmployerMessagesScreen> {
                           child: Text(
                             'Đã chọn ${_selectedIds.length}',
                             style: const TextStyle(
-                              fontSize: 18,
+                              fontSize: 17,
                               fontWeight: FontWeight.w800,
                               color: Color(0xFF0F172A),
                             ),
@@ -574,91 +571,15 @@ class _EmployerMessagesScreenState extends State<EmployerMessagesScreen> {
                           ),
                         ),
                       ],
-                    )
-                  else
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Tin nhắn ứng viên',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
-                                ),
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Trao đổi & tìm nhanh theo số điện thoại',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFF64748B),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (unreadTotal > 0) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEFF6FF),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: const Color(0xFFBFDBFE),
-                              ),
-                            ),
-                            child: Text(
-                              '$unreadTotal mới',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: _primary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        Material(
-                          color: const Color(0xFFF8FAFC),
-                          shape: const CircleBorder(),
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: _load,
-                            child: Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: const Color(0xFFE2E8F0),
-                                ),
-                              ),
-                              child: const Icon(
-                                Icons.refresh_rounded,
-                                size: 19,
-                                color: Color(0xFF334155),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
                     ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 8),
+                  ],
                   // SEARCH INPUT
                   Container(
                     height: 44,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(12),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(13),
                       border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
                     child: TextField(
@@ -828,7 +749,7 @@ class _EmployerMessagesScreenState extends State<EmployerMessagesScreen> {
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(
                     16,
-                    14,
+                    6,
                     16,
                     28,
                   ),
@@ -946,6 +867,110 @@ class _EmployerMessagesScreenState extends State<EmployerMessagesScreen> {
       case _EmployerMessageTab.all:
         return 'Các cuộc trò chuyện với ứng viên sẽ xuất hiện tại đây.';
     }
+  }
+}
+
+// =======================================================
+// DEFAULT GROUP AVATAR & CONVERSATION AVATAR
+// =======================================================
+
+class _EmployerConversationAvatar extends StatelessWidget {
+  const _EmployerConversationAvatar({
+    required this.conversation,
+    required this.avatarUrl,
+    this.radius = 24,
+  });
+
+  final ChatConversation conversation;
+  final String? avatarUrl;
+  final double radius;
+
+  bool get _isGroup => conversation.type != 'PRIVATE';
+
+  @override
+  Widget build(BuildContext context) {
+    final size = radius * 2;
+    final hasCustomImage = avatarUrl != null && avatarUrl!.trim().isNotEmpty;
+
+    if (!_isGroup) {
+      return AppAvatar(
+        imageUrl: avatarUrl,
+        name: conversation.displayName,
+        radius: radius,
+      );
+    }
+
+    final (List<Color> colors, Color iconColor, IconData icon) =
+    switch (conversation.type) {
+      'APPLICANT_GROUP' => (
+      const [Color(0xFFE0E7FF), Color(0xFFDBEAFE)],
+      const Color(0xFF1D4ED8),
+      Icons.groups_rounded,
+      ),
+      'SELECTED_GROUP' => (
+      const [Color(0xFFD1FAE5), Color(0xFFCCFBF1)],
+      const Color(0xFF0F766E),
+      Icons.diversity_3_rounded,
+      ),
+      _ => (
+      const [Color(0xFFDBEAFE), Color(0xFFE0F2FE)],
+      const Color(0xFF2563EB),
+      Icons.forum_rounded,
+      ),
+    };
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        if (hasCustomImage)
+          AppAvatar(
+            imageUrl: avatarUrl,
+            name: conversation.displayName,
+            radius: radius,
+            fallbackIcon: icon,
+          )
+        else
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: colors,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(radius * 0.65),
+              border: Border.all(
+                color: iconColor.withValues(alpha: 0.16),
+                width: 1.2,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              icon,
+              size: radius * 1.05,
+              color: iconColor,
+            ),
+          ),
+        Positioned(
+          right: -2,
+          bottom: -2,
+          child: Container(
+            padding: const EdgeInsets.all(3.5),
+            decoration: BoxDecoration(
+              color: iconColor,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 1.6),
+            ),
+            child: const Icon(
+              Icons.groups_2_rounded,
+              size: 9.5,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -1177,9 +1202,9 @@ class _EmployerContextOverlay extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          AppAvatar(
-                            imageUrl: avatarUrl,
-                            name: conversation.displayName,
+                          _EmployerConversationAvatar(
+                            conversation: conversation,
+                            avatarUrl: avatarUrl,
                             radius: 24,
                           ),
                           const SizedBox(width: 12),
@@ -1388,7 +1413,11 @@ class _ConversationCard extends StatelessWidget {
       }
     }
 
-    final isGroup = conversation.type != 'PRIVATE';
+    final (Color badgeBg, Color badgeFg) = switch (conversation.type) {
+      'APPLICANT_GROUP' => (const Color(0xFFEEF2FF), const Color(0xFF4338CA)),
+      'SELECTED_GROUP' => (const Color(0xFFECFDF5), const Color(0xFF047857)),
+      _ => (const Color(0xFFEFF6FF), const Color(0xFF1D4ED8)),
+    };
 
     return Material(
       color: isPinned ? const Color(0xFFF8FBFF) : Colors.white,
@@ -1423,34 +1452,10 @@ class _ConversationCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
               ],
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  AppAvatar(
-                    imageUrl: avatarUrl,
-                    name: conversation.displayName,
-                    radius: 24,
-                    fallbackIcon: _iconForType(conversation.type),
-                  ),
-                  if (isGroup)
-                    Positioned(
-                      right: -2,
-                      bottom: -2,
-                      child: Container(
-                        padding: const EdgeInsets.all(3.5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2563EB),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                        ),
-                        child: Icon(
-                          _iconForType(conversation.type),
-                          size: 10,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                ],
+              _EmployerConversationAvatar(
+                conversation: conversation,
+                avatarUrl: avatarUrl,
+                radius: 24,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1565,7 +1570,7 @@ class _ConversationCard extends StatelessWidget {
                         vertical: 2.5,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
+                        color: badgeBg,
                         borderRadius: BorderRadius.circular(7),
                       ),
                       child: Text(
@@ -1575,8 +1580,8 @@ class _ConversationCard extends StatelessWidget {
                             : conversation.typeText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF1D4ED8),
+                        style: TextStyle(
+                          color: badgeFg,
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1590,17 +1595,6 @@ class _ConversationCard extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  IconData _iconForType(String type) {
-    switch (type) {
-      case 'APPLICANT_GROUP':
-        return Icons.groups_rounded;
-      case 'SELECTED_GROUP':
-        return Icons.group_work_rounded;
-      default:
-        return Icons.person_rounded;
-    }
   }
 }
 

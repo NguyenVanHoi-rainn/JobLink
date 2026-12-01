@@ -1,15 +1,16 @@
-import 'package:dio/dio.dart';
 import 'dart:io';
+
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/constants/api_constants.dart';
 import '../../models/worker_profile.dart';
 import '../../services/cv_assistant_service.dart';
 import '../../services/worker_profile_service.dart';
+import '../../widgets/avatar_crop_dialog.dart';
 import '../auth/auth_prompt.dart';
 import 'cv_assistant_sheets.dart';
-import '../../widgets/avatar_crop_dialog.dart';
-import '../../core/constants/api_constants.dart';
 
 class WorkerProfileScreen extends StatefulWidget {
   const WorkerProfileScreen({
@@ -27,25 +28,17 @@ class WorkerProfileScreen extends StatefulWidget {
 
 class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   static const Color primaryColor = Color(0xFF2563EB);
-
   static const Color _primary = Color(0xFF2563EB);
-
   static const Color aiColor = Color(0xFF7C3AED);
 
   final WorkerProfileService _service = WorkerProfileService();
-
   final CvAssistantService _cvAssistant = CvAssistantService();
 
   final TextEditingController _fullNameController = TextEditingController();
-
   final TextEditingController _phoneController = TextEditingController();
-
   final TextEditingController _bioController = TextEditingController();
-
   final TextEditingController _searchAreaController = TextEditingController();
-
   final TextEditingController _salaryController = TextEditingController();
-
   final TextEditingController _skillSearchController = TextEditingController();
 
   WorkerProfile? _profile;
@@ -54,9 +47,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   List<WorkerOption> _skills = [];
 
   final Set<String> _selectedCategoryIds = {};
-
   final Set<String> _selectedSkillIds = {};
-
   final Map<String, _EditableAvailability> _availability = {};
 
   String? _preferredSalaryType;
@@ -66,12 +57,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   bool _saving = false;
   bool _isEditing = false;
   bool _uploadingCv = false;
+  bool _uploadingAvatar = false;
+  bool _togglingAvailable = false;
 
   String _skillSearch = '';
-
   String? _error;
-
-  bool _uploadingAvatar = false;
 
   @override
   void initState() {
@@ -112,9 +102,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
       }
 
       final profile = results[0] as WorkerProfile;
-
       final categories = results[1] as List<WorkerOption>;
-
       final skills = results[2] as List<WorkerOption>;
 
       if (!preserveEdits) {
@@ -145,11 +133,8 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
   void _applyProfile(WorkerProfile profile) {
     _fullNameController.text = profile.fullName ?? '';
-
     _phoneController.text = profile.phone ?? '';
-
     _bioController.text = profile.bio ?? '';
-
     _searchAreaController.text = profile.searchArea ?? '';
 
     _salaryController.text = profile.preferredMinSalary == null
@@ -157,7 +142,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
         : profile.preferredMinSalary!.round().toString();
 
     _preferredSalaryType = profile.preferredSalaryType;
-
     _maxDistanceKm = profile.maxDistanceKm;
 
     _selectedSkillIds
@@ -185,7 +169,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     }
 
     double? salary;
-
     final salaryText = _salaryController.text.replaceAll(RegExp(r'[^0-9]'), '');
 
     if (salaryText.isNotEmpty) {
@@ -193,25 +176,21 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
       if (salary == null) {
         _showMessage('Mức lương không hợp lệ');
-
         return;
       }
 
       if (_preferredSalaryType == null) {
         _showMessage('Hãy chọn đơn vị lương');
-
         return;
       }
     }
 
     for (final item in _availability.values) {
       final start = item.startTime.hour * 60 + item.startTime.minute;
-
       final end = item.endTime.hour * 60 + item.endTime.minute;
 
       if (start == end) {
         _showMessage('Giờ bắt đầu và kết thúc không được giống nhau');
-
         return;
       }
     }
@@ -223,30 +202,19 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     try {
       final updated = await _service.updateMyProfile(
         fullName: _fullNameController.text,
-
         phone: _phoneController.text,
-
         bio: _bioController.text,
-
         searchArea: _searchAreaController.text,
-
         preferredMinSalary: salary,
-
         preferredSalaryType: salary == null ? null : _preferredSalaryType,
-
         maxDistanceKm: _maxDistanceKm,
-
         skillIds: _selectedSkillIds.toList(),
-
         categoryIds: _selectedCategoryIds.toList(),
-
         availabilities: _availability.values
             .map(
               (item) => {
             'dayOfWeek': item.dayOfWeek,
-
             'startTime': _formatTime(item.startTime),
-
             'endTime': _formatTime(item.endTime),
           },
         )
@@ -261,6 +229,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
       setState(() {
         _profile = updated;
+        _isEditing = false;
       });
 
       _showMessage(
@@ -268,9 +237,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
             ? 'Đã lưu hồ sơ. AI đã sẵn sàng.'
             : 'Đã lưu hồ sơ.',
       );
-      setState(() {
-        _isEditing = false;
-      });
     } catch (e) {
       _showMessage(_friendlyError(e));
     } finally {
@@ -290,6 +256,28 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     setState(() {
       _isEditing = false;
     });
+  }
+
+  Future<void> _toggleAvailableNow(bool value) async {
+    if (_togglingAvailable || _profile == null) return;
+
+    setState(() => _togglingAvailable = true);
+    try {
+      final updated = await _service.toggleAvailableNow(value);
+      if (!mounted) return;
+      setState(() {
+        _profile = updated;
+      });
+      _showMessage(
+        value
+            ? 'Đã bật: Nhà tuyển dụng quanh đây có thể tìm thấy và mời bạn nhận việc.'
+            : 'Đã tắt: Hồ sơ của bạn sẽ không hiển thị trong mục tìm ứng viên.',
+      );
+    } catch (e) {
+      if (mounted) _showMessage(_friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _togglingAvailable = false);
+    }
   }
 
   Future<void> _uploadCv() async {
@@ -414,7 +402,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     return SafeArea(
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FB),
-
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null
@@ -433,12 +420,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
     return RefreshIndicator(
       onRefresh: _isEditing ? () async {} : _loadData,
-
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 120),
-
         children: [
           _buildHeader(profile),
+
+          const SizedBox(height: 16),
+
+          _buildAvailableNowCard(profile),
 
           const SizedBox(height: 18),
 
@@ -454,53 +443,35 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           if (_isEditing) ...[
             _ProfileSection(
               title: 'Thông tin cá nhân',
-
               icon: Icons.person_outline_rounded,
-
               child: Column(
                 children: [
                   TextField(
                     controller: _fullNameController,
-
                     decoration: const InputDecoration(
                       labelText: 'Họ và tên',
-
                       prefixIcon: Icon(Icons.badge_outlined),
-
                       border: OutlineInputBorder(),
                     ),
                   ),
-
                   const SizedBox(height: 14),
-
                   TextField(
                     controller: _phoneController,
-
                     keyboardType: TextInputType.phone,
-
                     decoration: const InputDecoration(
                       labelText: 'Số điện thoại',
-
                       prefixIcon: Icon(Icons.phone_outlined),
-
                       border: OutlineInputBorder(),
                     ),
                   ),
-
                   const SizedBox(height: 14),
-
                   TextField(
                     controller: _bioController,
-
                     maxLines: 4,
-
                     decoration: const InputDecoration(
                       labelText: 'Giới thiệu bản thân',
-
                       hintText: 'Ví dụ: Sinh viên, có kinh nghiệm bán hàng...',
-
                       alignLabelWithHint: true,
-
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -512,24 +483,17 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
             _ProfileSection(
               title: 'Lĩnh vực quan tâm',
-
               icon: Icons.grid_view_rounded,
-
               subtitle: 'AI dùng lĩnh vực để ưu tiên loại công việc phù hợp.',
-
               child: Wrap(
                 spacing: 8,
-
                 runSpacing: 8,
-
                 children: _categories.map((category) {
                   final selected = _selectedCategoryIds.contains(category.id);
 
                   return FilterChip(
                     label: Text(category.name),
-
                     selected: selected,
-
                     onSelected: (value) {
                       setState(() {
                         if (value) {
@@ -548,49 +512,35 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
             _ProfileSection(
               title: 'Kỹ năng',
-
               icon: Icons.psychology_outlined,
-
               subtitle: 'Chọn những kỹ năng bạn thực sự có.',
-
               child: Column(
                 children: [
                   TextField(
                     controller: _skillSearchController,
-
                     onChanged: (value) {
                       setState(() {
                         _skillSearch = value.trim();
                       });
                     },
-
                     decoration: const InputDecoration(
                       hintText: 'Tìm kỹ năng...',
-
                       prefixIcon: Icon(Icons.search_rounded),
-
                       border: OutlineInputBorder(),
                     ),
                   ),
-
                   const SizedBox(height: 12),
-
                   Align(
                     alignment: Alignment.centerLeft,
-
                     child: Wrap(
                       spacing: 8,
-
                       runSpacing: 8,
-
                       children: _visibleSkills.map((skill) {
                         final selected = _selectedSkillIds.contains(skill.id);
 
                         return FilterChip(
                           label: Text(skill.name),
-
                           selected: selected,
-
                           onSelected: (value) {
                             setState(() {
                               if (value) {
@@ -604,14 +554,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                       }).toList(),
                     ),
                   ),
-
                   if (_visibleSkills.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
-
                       child: Text(
                         'Không tìm thấy kỹ năng.',
-
                         style: TextStyle(color: Colors.grey.shade600),
                       ),
                     ),
@@ -623,83 +570,56 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
             _ProfileSection(
               title: 'Khu vực muốn làm',
-
               icon: Icons.location_on_outlined,
-
               subtitle:
               'Bạn có thể nhập quận, thành phố hoặc khu vực mong muốn.',
-
               child: Column(
                 children: [
                   TextField(
                     controller: _searchAreaController,
-
                     decoration: const InputDecoration(
                       labelText: 'Khu vực tìm việc',
-
                       hintText: 'Ví dụ: Thủ Dầu Một, Bình Dương',
-
                       prefixIcon: Icon(Icons.map_outlined),
-
                       border: OutlineInputBorder(),
                     ),
                   ),
-
                   const SizedBox(height: 14),
-
                   DropdownButtonFormField<int>(
                     initialValue: _maxDistanceKm,
-
                     decoration: const InputDecoration(
                       labelText: 'Khoảng cách mong muốn',
-
                       prefixIcon: Icon(Icons.near_me_outlined),
-
                       border: OutlineInputBorder(),
                     ),
-
                     items: const [
                       DropdownMenuItem(value: 1, child: Text('Trong 1 km')),
-
                       DropdownMenuItem(value: 3, child: Text('Trong 3 km')),
-
                       DropdownMenuItem(value: 5, child: Text('Trong 5 km')),
-
                       DropdownMenuItem(value: 10, child: Text('Trong 10 km')),
-
                       DropdownMenuItem(value: 20, child: Text('Trong 20 km')),
-
                       DropdownMenuItem(value: 50, child: Text('Trong 50 km')),
                     ],
-
                     onChanged: (value) {
                       setState(() {
                         _maxDistanceKm = value;
                       });
                     },
                   ),
-
                   const SizedBox(height: 10),
-
                   Row(
                     children: [
                       Icon(
                         Icons.info_outline_rounded,
-
                         size: 16,
-
                         color: Colors.grey.shade500,
                       ),
-
                       const SizedBox(width: 6),
-
                       Expanded(
                         child: Text(
                           'Lọc chính xác theo km sẽ dùng tọa độ khi tích hợp Google Maps/GPS.',
-
                           style: TextStyle(
                             color: Colors.grey.shade600,
-
                             fontSize: 11.5,
                           ),
                         ),
@@ -714,62 +634,45 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
             _ProfileSection(
               title: 'Mức lương mong muốn',
-
               icon: Icons.payments_outlined,
-
               child: Column(
                 children: [
                   TextField(
                     controller: _salaryController,
-
                     keyboardType: TextInputType.number,
-
                     decoration: const InputDecoration(
                       labelText: 'Mức tối thiểu',
-
                       hintText: 'Ví dụ: 30000',
-
                       prefixIcon: Icon(Icons.payments_outlined),
-
                       border: OutlineInputBorder(),
                     ),
                   ),
-
                   const SizedBox(height: 14),
-
                   DropdownButtonFormField<String>(
                     initialValue: _preferredSalaryType,
-
                     decoration: const InputDecoration(
                       labelText: 'Đơn vị lương',
-
                       border: OutlineInputBorder(),
                     ),
-
                     items: const [
                       DropdownMenuItem(
                         value: 'HOURLY',
                         child: Text('Theo giờ'),
                       ),
-
                       DropdownMenuItem(
                         value: 'DAILY',
                         child: Text('Theo ngày'),
                       ),
-
                       DropdownMenuItem(value: 'SHIFT', child: Text('Theo ca')),
-
                       DropdownMenuItem(
                         value: 'MONTHLY',
                         child: Text('Theo tháng'),
                       ),
-
                       DropdownMenuItem(
                         value: 'FIXED',
                         child: Text('Trọn công việc'),
                       ),
                     ],
-
                     onChanged: (value) {
                       setState(() {
                         _preferredSalaryType = value;
@@ -788,24 +691,18 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
             SizedBox(
               height: 54,
-
               child: FilledButton.icon(
                 onPressed: _saving ? null : _save,
-
                 icon: _saving
                     ? const SizedBox(
                   width: 18,
-
                   height: 18,
-
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-
                     color: Colors.white,
                   ),
                 )
                     : const Icon(Icons.save_rounded),
-
                 label: Text(_saving ? 'Đang lưu...' : 'Lưu hồ sơ'),
               ),
             ),
@@ -821,6 +718,90 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           const SizedBox(height: 18),
 
           _buildCvSection(profile),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAvailableNowCard(WorkerProfile profile) {
+    final active = profile.isAvailableNow;
+    final accent = active ? const Color(0xFF16A34A) : const Color(0xFF64748B);
+
+    String subtitleText;
+    if (active) {
+      if (profile.availableUntil != null) {
+        final localUntil = profile.availableUntil!.toLocal();
+        final hh = localUntil.hour.toString().padLeft(2, '0');
+        final mm = localUntil.minute.toString().padLeft(2, '0');
+        subtitleText = 'Đang hiển thị tới $hh:$mm với nhà tuyển dụng quanh đây';
+      } else {
+        subtitleText =
+        'Hồ sơ của bạn đang hiển thị với nhà tuyển dụng quanh đây';
+      }
+    } else {
+      subtitleText =
+      'Bật lên để nhà tuyển dụng quanh đây tìm thấy và mời nhận việc';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: active
+              ? const Color(0xFF16A34A).withValues(alpha: 0.35)
+              : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              active ? Icons.bolt_rounded : Icons.bedtime_outlined,
+              color: accent,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  active
+                      ? 'Đang rảnh · Sẵn sàng nhận việc'
+                      : 'Đang tắt tìm việc',
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitleText,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Switch(
+            value: active,
+            activeThumbColor: const Color(0xFF16A34A),
+            onChanged: _togglingAvailable ? null : _toggleAvailableNow,
+          ),
         ],
       ),
     );
@@ -919,8 +900,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
-              onPressed:
-              widget.onSwitchToEmployer ??
+              onPressed: widget.onSwitchToEmployer ??
                       () => AuthPrompt.show(
                     context,
                     action: 'tiếp tục',
@@ -1237,120 +1217,85 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
   Widget _buildAiCard(WorkerProfile profile) {
     final ai = profile.aiProfile;
-
     final ready = ai.ready;
-
     final color = ready ? const Color(0xFF16A34A) : aiColor;
 
     return Container(
       padding: const EdgeInsets.all(18),
-
       decoration: BoxDecoration(
         color: Colors.white,
-
         borderRadius: BorderRadius.circular(20),
-
         border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
-
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-
         children: [
           Row(
             children: [
               Container(
                 width: 44,
-
                 height: 44,
-
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.1),
-
                   borderRadius: BorderRadius.circular(13),
                 ),
-
                 child: Icon(
                   ready
                       ? Icons.check_circle_rounded
                       : Icons.auto_awesome_rounded,
-
                   color: color,
                 ),
               ),
-
               const SizedBox(width: 12),
-
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-
                   children: [
                     Text(
                       ready ? 'AI đã sẵn sàng' : 'Hồ sơ AI',
-
                       style: const TextStyle(
                         fontSize: 16,
-
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-
                     const SizedBox(height: 3),
-
                     Text(
                       ready
                           ? 'JobLink có thể dùng hồ sơ này để gợi ý việc làm.'
                           : 'Hoàn thiện thêm để nhận gợi ý chính xác hơn.',
-
                       style: TextStyle(
                         color: Colors.grey.shade600,
-
                         fontSize: 12,
                       ),
                     ),
                   ],
                 ),
               ),
-
               Text(
                 '${ai.completionPercent}%',
-
                 style: TextStyle(
                   color: color,
-
                   fontSize: 18,
-
                   fontWeight: FontWeight.w800,
                 ),
               ),
             ],
           ),
-
           const SizedBox(height: 16),
-
           ClipRRect(
             borderRadius: BorderRadius.circular(99),
-
             child: LinearProgressIndicator(
               value: ai.completionPercent / 100,
-
               minHeight: 8,
-
               backgroundColor: color.withValues(alpha: 0.1),
-
               color: color,
             ),
           ),
-
           if (!ready && ai.missingFields.isNotEmpty) ...[
             const SizedBox(height: 15),
-
             Wrap(
               spacing: 7,
-
               runSpacing: 7,
-
               children: ai.missingFields
                   .map((field) => _MissingTag(text: _missingFieldText(field)))
                   .toList(),
@@ -1364,32 +1309,22 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   Widget _buildAvailabilitySection() {
     return _ProfileSection(
       title: 'Lịch rảnh',
-
       icon: Icons.calendar_month_outlined,
-
       subtitle: 'Chọn ngày và khoảng thời gian bạn có thể làm.',
-
       child: Column(
         children: _days.entries.map((entry) {
           final day = entry.key;
-
           final enabled = _availability.containsKey(day);
-
           final item = _availability[day];
 
           return Container(
             margin: const EdgeInsets.only(bottom: 10),
-
             padding: const EdgeInsets.all(12),
-
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
-
               borderRadius: BorderRadius.circular(14),
-
               border: Border.all(color: Colors.grey.shade200),
             ),
-
             child: Column(
               children: [
                 Row(
@@ -1397,22 +1332,17 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                     Expanded(
                       child: Text(
                         entry.value,
-
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
-
                     Switch(
                       value: enabled,
-
                       onChanged: (value) {
                         setState(() {
                           if (value) {
                             _availability[day] = _EditableAvailability(
                               dayOfWeek: day,
-
                               startTime: const TimeOfDay(hour: 8, minute: 0),
-
                               endTime: const TimeOfDay(hour: 17, minute: 0),
                             );
                           } else {
@@ -1423,22 +1353,17 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                     ),
                   ],
                 ),
-
                 if (enabled && item != null) ...[
                   const SizedBox(height: 10),
-
                   Row(
                     children: [
                       Expanded(
                         child: _TimeButton(
                           label: 'Bắt đầu',
-
                           time: item.startTime,
-
                           onTap: () async {
                             final selected = await showTimePicker(
                               context: context,
-
                               initialTime: item.startTime,
                             );
 
@@ -1452,19 +1377,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                           },
                         ),
                       ),
-
                       const SizedBox(width: 10),
-
                       Expanded(
                         child: _TimeButton(
                           label: 'Kết thúc',
-
                           time: item.endTime,
-
                           onTap: () async {
                             final selected = await showTimePicker(
                               context: context,
-
                               initialTime: item.endTime,
                             );
 
@@ -1749,34 +1669,23 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
-
         child: Column(
           mainAxisSize: MainAxisSize.min,
-
           children: [
             const Icon(
               Icons.cloud_off_rounded,
-
               size: 50,
-
               color: Colors.redAccent,
             ),
-
             const SizedBox(height: 14),
-
             Text(
               _error ?? 'Không thể tải hồ sơ Worker.',
-
               textAlign: TextAlign.center,
             ),
-
             const SizedBox(height: 16),
-
             FilledButton.icon(
               onPressed: _loadData,
-
               icon: const Icon(Icons.refresh_rounded),
-
               label: const Text('Thử lại'),
             ),
           ],
@@ -1854,19 +1763,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     switch (value) {
       case 'SKILLS':
         return 'Kỹ năng';
-
       case 'CATEGORIES':
         return 'Lĩnh vực';
-
       case 'LOCATION':
         return 'Khu vực';
-
       case 'SALARY':
         return 'Mức lương';
-
       case 'AVAILABILITY':
         return 'Lịch rảnh';
-
       default:
         return value;
     }
@@ -1913,61 +1817,43 @@ class _ProfileSection extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(17),
-
       decoration: BoxDecoration(
         color: Colors.white,
-
         borderRadius: BorderRadius.circular(18),
-
         border: Border.all(color: Colors.grey.shade200),
       ),
-
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-
         children: [
           Row(
             children: [
               Container(
                 width: 38,
-
                 height: 38,
-
                 decoration: BoxDecoration(
                   color: const Color(0xFF2563EB).withValues(alpha: 0.08),
-
                   borderRadius: BorderRadius.circular(11),
                 ),
-
                 child: Icon(icon, size: 20, color: const Color(0xFF2563EB)),
               ),
-
               const SizedBox(width: 10),
-
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-
                   children: [
                     Text(
                       title,
-
                       style: const TextStyle(
                         fontSize: 16,
-
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-
                     if (subtitle != null) ...[
                       const SizedBox(height: 2),
-
                       Text(
                         subtitle!,
-
                         style: TextStyle(
                           color: Colors.grey.shade600,
-
                           fontSize: 11.5,
                         ),
                       ),
@@ -1977,9 +1863,7 @@ class _ProfileSection extends StatelessWidget {
               ),
             ],
           ),
-
           const SizedBox(height: 17),
-
           child,
         ],
       ),
@@ -2067,25 +1951,19 @@ class _TimeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return OutlinedButton(
       onPressed: onTap,
-
       style: OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       ),
-
       child: Column(
         children: [
           Text(
             label,
-
             style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
           ),
-
           const SizedBox(height: 3),
-
           Text(
             '${time.hour.toString().padLeft(2, '0')}:'
                 '${time.minute.toString().padLeft(2, '0')}',
-
             style: const TextStyle(fontWeight: FontWeight.w800),
           ),
         ],
@@ -2103,21 +1981,15 @@ class _MissingTag extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-
       decoration: BoxDecoration(
         color: const Color(0xFF7C3AED).withValues(alpha: 0.08),
-
         borderRadius: BorderRadius.circular(8),
       ),
-
       child: Text(
         '○ $text',
-
         style: const TextStyle(
           color: Color(0xFF7C3AED),
-
           fontSize: 11,
-
           fontWeight: FontWeight.w600,
         ),
       ),

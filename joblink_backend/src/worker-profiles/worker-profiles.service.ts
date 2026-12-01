@@ -138,10 +138,10 @@ export class WorkerProfilesService {
 
   async toggleAvailableNow(userId: string, dto: ToggleAvailableNowDto) {
     const profile = await this.ensureProfile(userId);
-    const hours = dto.durationHours ?? 8;
-    const availableUntil = dto.isAvailableNow
-      ? new Date(Date.now() + hours * 60 * 60 * 1000)
-      : null;
+    const availableUntil =
+      dto.isAvailableNow && dto.durationHours
+        ? new Date(Date.now() + dto.durationHours * 60 * 60 * 1000)
+        : null;
 
     await this.prisma.workerProfile.update({
       where: { id: profile.id },

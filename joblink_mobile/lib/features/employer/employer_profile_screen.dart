@@ -678,7 +678,7 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     return ColoredBox(
       color: _background,
       child: SafeArea(
-        top: false,
+        bottom: false,
         child: _buildBody(),
       ),
     );

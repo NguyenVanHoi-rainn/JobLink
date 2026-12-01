@@ -8,7 +8,6 @@ class WorkerProfileService {
 
   Future<WorkerProfile> getMyProfile() async {
     final response = await _dio.get('/workers/me/profile');
-
     return WorkerProfile.fromJson(_extractMap(response.data));
   }
 
@@ -17,38 +16,41 @@ class WorkerProfileService {
     String? phone,
     String? bio,
     String? searchArea,
-
     double? preferredMinSalary,
     String? preferredSalaryType,
     int? maxDistanceKm,
-
     List<String> skillIds = const [],
     List<String> categoryIds = const [],
-
-    List<Map<String, dynamic>> availabilities = const [],
+    List<dynamic> availabilities = const [],
   }) async {
     final response = await _dio.patch(
       '/workers/me/profile',
       data: {
         'fullName': _nullableText(fullName),
-
         'phone': _nullableText(phone),
-
         'bio': _nullableText(bio),
-
         'searchArea': _nullableText(searchArea),
-
         'preferredMinSalary': preferredMinSalary,
-
         'preferredSalaryType': preferredSalaryType,
-
         'maxDistanceKm': maxDistanceKm,
-
         'skillIds': skillIds,
-
         'categoryIds': categoryIds,
-
         'availabilities': availabilities,
+      },
+    );
+
+    return WorkerProfile.fromJson(_extractMap(response.data));
+  }
+
+  Future<WorkerProfile> toggleAvailableNow(
+      bool isAvailableNow, {
+        int? durationHours,
+      }) async {
+    final response = await _dio.patch(
+      '/workers/me/profile/availability-now',
+      data: {
+        'isAvailableNow': isAvailableNow,
+        'durationHours': ?durationHours,
       },
     );
 
@@ -60,7 +62,11 @@ class WorkerProfileService {
 
     return _extractList(response.data)
         .whereType<Map>()
-        .map((item) => WorkerOption.fromJson(Map<String, dynamic>.from(item)))
+        .map(
+          (item) => WorkerOption.fromJson(
+        Map<String, dynamic>.from(item),
+      ),
+    )
         .where((item) => item.id.isNotEmpty)
         .toList();
   }
@@ -70,7 +76,11 @@ class WorkerProfileService {
 
     return _extractList(response.data)
         .whereType<Map>()
-        .map((item) => WorkerOption.fromJson(Map<String, dynamic>.from(item)))
+        .map(
+          (item) => WorkerOption.fromJson(
+        Map<String, dynamic>.from(item),
+      ),
+    )
         .where((item) => item.id.isNotEmpty)
         .toList();
   }
@@ -113,7 +123,6 @@ class WorkerProfileService {
     }
 
     final text = value.trim();
-
     return text.isEmpty ? null : text;
   }
 

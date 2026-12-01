@@ -76,8 +76,15 @@ export class TalentInviteService {
 
     const where: Record<string, unknown> = {
       user: {
+        id: { not: employerUserId },
+        role: 'WORKER',
         status: 'ACTIVE',
       },
+      isAvailableNow: true,
+      OR: [
+        { availableUntil: null },
+        { availableUntil: { gt: now } },
+      ],
       receivedInvitations: {
         none: {
           jobId,
@@ -87,13 +94,6 @@ export class TalentInviteService {
         id: {
           notIn: appliedWorkerIds,
         },
-      }),
-      ...(onlyAvailableNow && {
-        isAvailableNow: true,
-        OR: [
-          { availableUntil: null },
-          { availableUntil: { gt: now } },
-        ],
       }),
     };
 
@@ -110,6 +110,7 @@ export class TalentInviteService {
           select: {
             id: true,
             email: true,
+            role: true,
             status: true,
           },
         },
@@ -270,9 +271,22 @@ export class TalentInviteService {
 
     const worker = await this.prisma.workerProfile.findUnique({
       where: { id: workerId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            role: true,
+            status: true,
+          },
+        },
+      },
     });
 
-    if (!worker) {
+    if (
+      !worker ||
+      worker.user.role !== 'WORKER' ||
+      worker.user.status !== 'ACTIVE'
+    ) {
       throw new NotFoundException('Không tìm thấy worker');
     }
 
