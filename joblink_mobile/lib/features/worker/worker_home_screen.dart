@@ -546,8 +546,14 @@ class _WorkerHomePageState extends State<_WorkerHomePage> {
       if (!mounted) return;
 
       setState(() {
-        _categories = results[0];
-        _skills = results[1];
+        _categories = results[0]
+            .whereType()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        _skills = results[1]
+            .whereType()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
       });
     } catch (e) {
       debugPrint('Không thể tải categories/skills: $e');

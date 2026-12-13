@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
@@ -47,6 +48,26 @@ export class AdminReportsController {
   ) {
     return this.reportsService.getAdminReportById(
       id,
+    );
+  }
+
+  @Patch(':id')
+  updateReport(
+    @Param(
+      'id',
+      ParseUUIDPipe,
+    )
+    id: string,
+    @Body()
+    body: {
+      status: string;
+      action?: string;
+      resolutionNote?: string;
+    },
+  ) {
+    return this.reportsService.updateAdminReport(
+      id,
+      body,
     );
   }
 

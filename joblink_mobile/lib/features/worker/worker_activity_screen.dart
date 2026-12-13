@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../../models/application.dart';
 import '../../services/application_service.dart';
@@ -30,6 +31,7 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
   bool _loading = true;
   bool _loadingInvitations = true;
   String? _openingChatApplicationId;
+  String? _processingApplicationId;
   final Set<String> _respondingInvitationIds = <String>{};
   String? _error;
   String? _invitationError;
@@ -129,6 +131,81 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
           _loadingInvitations = false;
         });
       }
+    }
+  }
+
+  Future<void> _quickReconfirm(JobApplication app) async {
+    if (_processingApplicationId != null) return;
+    setState(() => _processingApplicationId = app.id);
+    try {
+      await _applicationService.reconfirmApplication(app.id);
+      if (!mounted) return;
+      _showMessage('Đã xác nhận đi làm thành công!');
+      await _loadApplications();
+    } catch (error) {
+      _showMessage(_extractErrorMessage(error, 'Không thể xác nhận đi làm'));
+    } finally {
+      if (mounted) setState(() => _processingApplicationId = null);
+    }
+  }
+
+  Future<void> _quickClaimWaitlist(JobApplication app) async {
+    if (_processingApplicationId != null) return;
+    setState(() => _processingApplicationId = app.id);
+    try {
+      await _applicationService.claimWaitlistOffer(app.id);
+      if (!mounted) return;
+      _showMessage('Chúc mừng! Bạn đã chốt suất dự bị thành công.');
+      await _loadApplications();
+    } catch (error) {
+      _showMessage(_extractErrorMessage(error, 'Không thể chốt suất dự bị'));
+    } finally {
+      if (mounted) setState(() => _processingApplicationId = null);
+    }
+  }
+
+  Future<void> _quickArrivalCheckIn(JobApplication app) async {
+    if (_processingApplicationId != null) return;
+    setState(() => _processingApplicationId = app.id);
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        _showMessage('Vui lòng bật GPS để check-in có mặt đầu ca.');
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        _showMessage('Cần cấp quyền truy cập GPS để check-in.');
+        return;
+      }
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+      await _applicationService.confirmArrivalCheckIn(
+        app.id,
+        lat: pos.latitude,
+        lng: pos.longitude,
+      );
+      if (!mounted) return;
+      _showMessage('Check-in có mặt đầu ca thành công!');
+      await _loadApplications();
+    } catch (error) {
+      _showMessage(
+        _extractErrorMessage(
+          error,
+          'Bạn chưa ở trong bán kính 100m của điểm làm việc.',
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _processingApplicationId = null);
     }
   }
 
@@ -427,13 +504,14 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
                   itemCount: _applications.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
+                    final app = _applications[index];
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () async {
                         await Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => WorkerApplicationDetailScreen(
-                              applicationId: _applications[index].id,
+                              applicationId: app.id,
                             ),
                           ),
                         );
@@ -443,10 +521,13 @@ class _WorkerActivityScreenState extends State<WorkerActivityScreen> {
                         }
                       },
                       child: _ApplicationCard(
-                        application: _applications[index],
-                        onChat: () => _openChat(_applications[index].id),
-                        openingChat:
-                        _openingChatApplicationId == _applications[index].id,
+                        application: app,
+                        onChat: () => _openChat(app.id),
+                        openingChat: _openingChatApplicationId == app.id,
+                        processingAction: _processingApplicationId == app.id,
+                        onClaimWaitlist: () => _quickClaimWaitlist(app),
+                        onReconfirm: () => _quickReconfirm(app),
+                        onCheckIn: () => _quickArrivalCheckIn(app),
                       ),
                     );
                   },
@@ -720,23 +801,37 @@ class _ApplicationCard extends StatelessWidget {
     required this.application,
     required this.onChat,
     required this.openingChat,
+    required this.processingAction,
+    required this.onClaimWaitlist,
+    required this.onReconfirm,
+    required this.onCheckIn,
   });
 
   final JobApplication application;
   final VoidCallback onChat;
   final bool openingChat;
+  final bool processingAction;
+  final VoidCallback onClaimWaitlist;
+  final VoidCallback onReconfirm;
+  final VoidCallback onCheckIn;
 
   @override
   Widget build(BuildContext context) {
     final job = application.job;
     final statusColor = _statusColor(application.status);
+    final effectiveDistance = application.distanceKm ?? job?.distanceKm;
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE8EDF4)),
+        border: Border.all(
+          color: application.hasActiveWaitlistOffer
+              ? const Color(0xFFFCD34D)
+              : const Color(0xFFE8EDF4),
+          width: application.hasActiveWaitlistOffer ? 1.4 : 1,
+        ),
         boxShadow: const [
           BoxShadow(
             color: Color(0x0A0F172A),
@@ -814,11 +909,20 @@ class _ApplicationCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
           ],
-          if (job?.location != null) ...[
+          if (application.assignedBranch != null) ...[
+            _InfoRow(
+              icon: Icons.storefront_rounded,
+              text: 'Cơ sở: ${application.assignedBranch!.branchName}',
+              distanceKm: effectiveDistance,
+              textColor: const Color(0xFF0F172A),
+              fontWeight: FontWeight.w600,
+            ),
+            const SizedBox(height: 6),
+          ] else if (job?.location != null) ...[
             _InfoRow(
               icon: Icons.location_on_outlined,
               text: job!.location!,
-              distanceKm: job.distanceKm,
+              distanceKm: effectiveDistance,
             ),
             const SizedBox(height: 6),
           ],
@@ -856,36 +960,119 @@ class _ApplicationCard extends StatelessWidget {
               ),
             ),
           ],
-          if (application.status == 'ACCEPTED') ...[
+          if (application.hasActiveWaitlistOffer) ...[
             const SizedBox(height: 12),
-            Container(
+            SizedBox(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF16A34A).withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Row(
-                children: [
-                  Icon(
-                    Icons.check_circle_rounded,
-                    color: Color(0xFF16A34A),
-                    size: 18,
+              height: 40,
+              child: FilledButton.icon(
+                onPressed: processingAction ? null : onClaimWaitlist,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFD97706),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
                   ),
-                  SizedBox(width: 8),
+                ),
+                icon: const Icon(Icons.bolt_rounded, size: 18),
+                label: Text(
+                  'Chốt suất dự bị (${application.offerRemainingMinutes}p)',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ] else if (application.status == 'ACCEPTED') ...[
+            const SizedBox(height: 12),
+            if (application.hasArrived)
+              Container(
+                width: double.infinity,
+                padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF16A34A).withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.verified_rounded,
+                      color: Color(0xFF16A34A),
+                      size: 18,
+                    ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Đã check-in có mặt tại điểm làm việc.',
+                        style: TextStyle(
+                          color: Color(0xFF15803D),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Row(
+                children: [
+                  if (application.needsReconfirm) ...[
+                    Expanded(
+                      child: SizedBox(
+                        height: 38,
+                        child: FilledButton.icon(
+                          onPressed: processingAction ? null : onReconfirm,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF2563EB),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.thumb_up_alt_rounded, size: 15),
+                          label: const Text(
+                            'Xác nhận đi làm',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
-                    child: Text(
-                      'Bạn đã được nhà tuyển dụng chấp nhận.',
-                      style: TextStyle(
-                        color: Color(0xFF15803D),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                    child: SizedBox(
+                      height: 38,
+                      child: FilledButton.icon(
+                        onPressed: processingAction ? null : onCheckIn,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: const Icon(Icons.my_location_rounded, size: 15),
+                        label: const Text(
+                          'Check-in 100m',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ],
               ),
-            ),
           ],
           const SizedBox(height: 12),
           Row(
@@ -934,11 +1121,17 @@ class _ApplicationCard extends StatelessWidget {
       case 'APPLIED':
         return const Color(0xFF2563EB);
       case 'REVIEWING':
+      case 'SHORTLISTED':
         return const Color(0xFFF59E0B);
+      case 'WAITLIST':
+        return const Color(0xFFD97706);
       case 'ACCEPTED':
+      case 'COMPLETED':
         return const Color(0xFF16A34A);
       case 'REJECTED':
+      case 'NO_SHOW':
         return const Color(0xFFDC2626);
+      case 'AUTO_RELEASED':
       case 'WITHDRAWN':
       default:
         return const Color(0xFF64748B);

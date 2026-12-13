@@ -64,8 +64,8 @@ export class JobsController {
   }
 
   @Get('jobs/meta/skills')
-  getActiveSkills() {
-    return this.jobsService.getActiveSkills();
+  getActiveSkills(@Query('categoryId') categoryId?: string) {
+    return this.jobsService.getActiveSkills(categoryId);
   }
 
   // =====================================================

@@ -2,12 +2,14 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/chat_service.dart';
 import '../../services/cv_assistant_service.dart';
 import '../../services/employer_application_service.dart';
 import '../../widgets/app_avatar.dart';
 import '../worker/chat_screen.dart';
+import 'applicant_cv_viewer_screen.dart';
 
 class EmployerApplicationDetailScreen extends StatefulWidget {
   const EmployerApplicationDetailScreen({
@@ -51,6 +53,19 @@ class _EmployerApplicationDetailScreenState
 
     try {
       final data = await _service.getApplicationDetail(widget.applicationId);
+      final jobId = _asMap(data['job'])?['id']?.toString() ??
+          data['jobId']?.toString() ??
+          '';
+
+      if (jobId.isNotEmpty && data['isStarred'] == null) {
+        final prefs = await SharedPreferences.getInstance();
+        final cached =
+            prefs.getStringList('starred_applications_$jobId') ?? const [];
+        if (cached.contains(widget.applicationId)) {
+          data['isStarred'] = true;
+        }
+      }
+
       if (!mounted) return;
       setState(() {
         _application = data;
@@ -63,6 +78,47 @@ class _EmployerApplicationDetailScreenState
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _toggleStar() async {
+    final app = _application;
+    if (app == null) return;
+
+    final previous = app['isStarred'] == true;
+    final next = !previous;
+
+    setState(() {
+      app['isStarred'] = next;
+    });
+
+    final jobId = _asMap(app['job'])?['id']?.toString() ??
+        app['jobId']?.toString() ??
+        '';
+    if (jobId.isNotEmpty) {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'starred_applications_$jobId';
+      final list = (prefs.getStringList(key) ?? const <String>[]).toSet();
+      if (next) {
+        list.add(widget.applicationId);
+      } else {
+        list.remove(widget.applicationId);
+      }
+      await prefs.setStringList(key, list.toList());
+    }
+
+    try {
+      await _service.toggleApplicationStar(
+        applicationId: widget.applicationId,
+        isStarred: next,
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404 && mounted) {
+        setState(() {
+          app['isStarred'] = previous;
+        });
+        _showMessage(_dioMessage(e) ?? 'Không thể cập nhật đánh dấu');
+      }
+    } catch (_) {}
   }
 
   Future<void> _changeStatus(String newStatus) async {
@@ -119,6 +175,32 @@ class _EmployerApplicationDetailScreenState
     String? cvName,
     String? cvUrl,
   }) async {
+    final app = _application;
+    if (app == null) return;
+
+    if (cvUrl != null && cvUrl.trim().isNotEmpty) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ApplicantCvViewerScreen(
+            applications: [app],
+            initialIndex: 0,
+            resolveFileUrl: _service.resolveFileUrl,
+            onToggleStar: (_) => _toggleStar(),
+            onUpdateStatus: (_, newStatus) => _changeStatus(newStatus),
+            onOpenExternalFallback: (_) async {
+              await _cvAssistant.openCv(
+                cvId: cvId,
+                fileName: cvName,
+                directUrl: cvUrl,
+              );
+            },
+          ),
+        ),
+      );
+      if (mounted) setState(() {});
+      return;
+    }
+
     try {
       await _cvAssistant.openCv(
         cvId: cvId,
@@ -131,124 +213,132 @@ class _EmployerApplicationDetailScreenState
   }
 
   Future<void> _showCreateAppointmentDialog() async {
-    final job = _application?['job'] as Map<String, dynamic>?;
-    final locationCtrl = TextEditingController(
-      text: job?['location']?.toString() ?? '',
-    );
+    final job = _asMap(_application?['job']);
+    final branchLabels = _extractBranchLabels(_application);
+    final defaultLocation = branchLabels.isNotEmpty
+        ? branchLabels.first
+        : (job?['location']?.toString() ?? '');
+
+    final locationCtrl = TextEditingController(text: defaultLocation);
     final instructionCtrl = TextEditingController();
     DateTime selectedDate = DateTime.now().add(const Duration(days: 1));
     TimeOfDay selectedTime = const TimeOfDay(hour: 8, minute: 0);
 
-    final created = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final fullDateTime = DateTime(
-            selectedDate.year,
-            selectedDate.month,
-            selectedDate.day,
-            selectedTime.hour,
-            selectedTime.minute,
-          );
+    try {
+      final created = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final fullDateTime = DateTime(
+              selectedDate.year,
+              selectedDate.month,
+              selectedDate.day,
+              selectedTime.hour,
+              selectedTime.minute,
+            );
 
-          return AlertDialog(
-            title: const Text('Gửi lịch nhận việc'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.calendar_today_rounded),
-                    title: Text(
-                      'Ngày: ${selectedDate.day}/${selectedDate.month}/${selectedDate.year}',
+            return AlertDialog(
+              title: const Text('Gửi lịch nhận việc'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.calendar_today_rounded),
+                      title: Text(
+                        'Ngày: ${selectedDate.day}/${selectedDate.month}/${selectedDate.year}',
+                      ),
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: selectedDate,
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(const Duration(days: 90)),
+                        );
+                        if (picked != null) {
+                          setDialogState(() => selectedDate = picked);
+                        }
+                      },
                     ),
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: ctx,
-                        initialDate: selectedDate,
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime.now().add(const Duration(days: 90)),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.access_time_rounded),
+                      title: Text('Giờ: ${selectedTime.format(ctx)}'),
+                      onTap: () async {
+                        final picked = await showTimePicker(
+                          context: ctx,
+                          initialTime: selectedTime,
+                        );
+                        if (picked != null) {
+                          setDialogState(() => selectedTime = picked);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: locationCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Địa điểm làm việc *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: instructionCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Ghi chú / Dặn dò (tùy chọn)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Hủy'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    if (locationCtrl.text.trim().isEmpty) {
+                      _showMessage('Vui lòng nhập địa điểm làm việc');
+                      return;
+                    }
+                    if (fullDateTime.isBefore(DateTime.now())) {
+                      _showMessage('Thời gian nhận việc phải ở tương lai');
+                      return;
+                    }
+                    try {
+                      await _service.createWorkAppointment(
+                        applicationId: widget.applicationId,
+                        appointmentDate: fullDateTime,
+                        location: locationCtrl.text.trim(),
+                        instruction: instructionCtrl.text,
                       );
-                      if (picked != null) {
-                        setDialogState(() => selectedDate = picked);
-                      }
-                    },
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.access_time_rounded),
-                    title: Text('Giờ: ${selectedTime.format(ctx)}'),
-                    onTap: () async {
-                      final picked = await showTimePicker(
-                        context: ctx,
-                        initialTime: selectedTime,
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    } on DioException catch (e) {
+                      _showMessage(
+                        _dioMessage(e) ?? 'Không thể gửi lịch nhận việc',
                       );
-                      if (picked != null) {
-                        setDialogState(() => selectedTime = picked);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: locationCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Địa điểm làm việc *',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: instructionCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'Ghi chú / Dặn dò (tùy chọn)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Hủy'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  if (locationCtrl.text.trim().isEmpty) {
-                    _showMessage('Vui lòng nhập địa điểm làm việc');
-                    return;
-                  }
-                  if (fullDateTime.isBefore(DateTime.now())) {
-                    _showMessage('Thời gian nhận việc phải ở tương lai');
-                    return;
-                  }
-                  try {
-                    await _service.createWorkAppointment(
-                      applicationId: widget.applicationId,
-                      appointmentDate: fullDateTime,
-                      location: locationCtrl.text.trim(),
-                      instruction: instructionCtrl.text,
-                    );
-                    if (ctx.mounted) Navigator.pop(ctx, true);
-                  } on DioException catch (e) {
-                    _showMessage(
-                      _dioMessage(e) ?? 'Không thể gửi lịch nhận việc',
-                    );
-                  }
-                },
-                child: const Text('Gửi lịch'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+                    }
+                  },
+                  child: const Text('Gửi lịch'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
 
-    if (created == true) {
-      _showMessage('Đã gửi lịch nhận việc cho ứng viên!');
-      await _load();
+      if (created == true && mounted) {
+        _showMessage('Đã gửi lịch nhận việc cho ứng viên!');
+        await _load();
+      }
+    } finally {
+      locationCtrl.dispose();
+      instructionCtrl.dispose();
     }
   }
 
@@ -271,6 +361,11 @@ class _EmployerApplicationDetailScreenState
       if (msg is List) return msg.join(', ');
       return msg?.toString();
     }
+    return null;
+  }
+
+  Map<String, dynamic>? _asMap(dynamic value) {
+    if (value is Map) return Map<String, dynamic>.from(value);
     return null;
   }
 
@@ -308,13 +403,81 @@ class _EmployerApplicationDetailScreenState
     return [];
   }
 
+  double? _extractDistanceKm(
+      Map<String, dynamic>? app,
+      Map<String, dynamic>? match,
+      ) {
+    if (app == null) return null;
+    for (final raw in [
+      app['distanceKm'],
+      app['appliedDistanceKm'],
+      match?['distanceKm'],
+    ]) {
+      if (raw is num) return raw.toDouble();
+      final parsed = double.tryParse(raw?.toString() ?? '');
+      if (parsed != null) return parsed;
+    }
+    return null;
+  }
+
+  List<String> _extractShiftLabels(Map<String, dynamic>? app) {
+    if (app == null) return const [];
+    final raw =
+        app['selectedShifts'] ?? app['applicationShifts'] ?? app['shifts'];
+    if (raw is! List) return const [];
+    final labels = <String>[];
+    for (final item in raw) {
+      if (item is String && item.trim().isNotEmpty) {
+        labels.add(item.trim());
+      } else if (item is Map) {
+        final nested = _asMap(item['shift']) ?? Map<String, dynamic>.from(item);
+        final label =
+            (nested['label'] ?? nested['name'])?.toString().trim() ?? '';
+        final start = nested['startTime']?.toString().trim() ?? '';
+        final end = nested['endTime']?.toString().trim() ?? '';
+        if (label.isNotEmpty) {
+          labels.add(
+            (start.isNotEmpty && end.isNotEmpty)
+                ? '$label ($start - $end)'
+                : label,
+          );
+        }
+      }
+    }
+    return labels;
+  }
+
+  List<String> _extractBranchLabels(Map<String, dynamic>? app) {
+    if (app == null) return const [];
+    final raw = app['selectedBranches'] ??
+        app['applicationBranches'] ??
+        app['branches'];
+    if (raw is! List) return const [];
+    final labels = <String>[];
+    for (final item in raw) {
+      if (item is String && item.trim().isNotEmpty) {
+        labels.add(item.trim());
+      } else if (item is Map) {
+        final nested =
+            _asMap(item['branch']) ?? Map<String, dynamic>.from(item);
+        final name =
+            (nested['branchName'] ?? nested['name'])?.toString().trim() ?? '';
+        final addr = nested['address']?.toString().trim() ?? '';
+        if (name.isNotEmpty) {
+          labels.add(addr.isNotEmpty ? '$name ($addr)' : name);
+        }
+      }
+    }
+    return labels;
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = _application;
-    final job = app?['job'] as Map<String, dynamic>?;
+    final job = _asMap(app?['job']);
     final jobTitle = job?['title']?.toString().trim() ?? '';
-    final worker = app?['worker'] as Map<String, dynamic>?;
-    final user = worker?['user'] as Map<String, dynamic>?;
+    final worker = _asMap(app?['worker']);
+    final user = _asMap(worker?['user']);
 
     final fullName = worker?['fullName']?.toString() ?? 'Ứng viên';
     final avatarUrl = worker?['avatarUrl']?.toString();
@@ -323,21 +486,28 @@ class _EmployerApplicationDetailScreenState
     final bio = worker?['bio']?.toString().trim();
     final searchArea = worker?['searchArea']?.toString().trim();
     final status = app?['status']?.toString() ?? 'APPLIED';
+    final isStarred = app?['isStarred'] == true;
+    final waitlistRank = app?['waitlistRank'];
+    final isInstantBooked =
+        app?['isInstantBooked'] == true || app?['autoAccepted'] == true;
     final note = app?['note']?.toString().trim();
 
     // CV
-    final cv = app?['cv'] as Map<String, dynamic>?;
+    final cv = _asMap(app?['cv']);
     final cvId = (app?['cvId'] ?? cv?['id'])?.toString();
     final cvUrl = (cv?['fileUrl'] ?? cv?['url'] ?? app?['cvUrl'])?.toString();
     final cvName = cv?['fileName']?.toString();
     final hasCv = (cvUrl != null && cvUrl.trim().isNotEmpty) ||
         (cvId != null && cvId.trim().isNotEmpty);
 
-    // AI Match
-    final match = app?['candidateMatch'] as Map<String, dynamic>?;
+    // AI Match & GPS & Selections
+    final match = _asMap(app?['candidateMatch']);
     final rawScore = match?['matchingScore'] ?? match?['score'];
     final score = rawScore is num ? rawScore.round() : null;
     final reasons = _parseStringList(match?['reasons']);
+    final distanceKm = _extractDistanceKm(app, match);
+    final shiftLabels = _extractShiftLabels(app);
+    final branchLabels = _extractBranchLabels(app);
 
     // Kỹ năng & Lịch rảnh
     final skills = (worker?['workerSkills'] as List<dynamic>?) ?? [];
@@ -345,7 +515,9 @@ class _EmployerApplicationDetailScreenState
 
     final hasAdditionalInfo = (searchArea != null && searchArea.isNotEmpty) ||
         (bio != null && bio.isNotEmpty) ||
-        (note != null && note.isNotEmpty);
+        (note != null && note.isNotEmpty) ||
+        shiftLabels.isNotEmpty ||
+        branchLabels.isNotEmpty;
 
     return Scaffold(
       backgroundColor: _background,
@@ -381,6 +553,23 @@ class _EmployerApplicationDetailScreenState
               ),
           ],
         ),
+        actions: [
+          if (app != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: IconButton(
+                tooltip: isStarred ? 'Bỏ đánh dấu' : 'Đánh dấu ứng viên',
+                onPressed: _toggleStar,
+                icon: Icon(
+                  isStarred ? Icons.star_rounded : Icons.star_outline_rounded,
+                  color: isStarred
+                      ? const Color(0xFFF59E0B)
+                      : const Color(0xFF64748B),
+                  size: 26,
+                ),
+              ),
+            ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -432,6 +621,8 @@ class _EmployerApplicationDetailScreenState
           children: [
             // 1. CARD THÔNG TIN ỨNG VIÊN
             _card(
+              borderColor:
+              isStarred ? const Color(0xFFFCD34D) : null,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -507,9 +698,87 @@ class _EmployerApplicationDetailScreenState
                         ),
                       ),
                       const SizedBox(width: 8),
-                      _statusBadge(status),
+                      _statusBadge(
+                        status,
+                        waitlistRank: waitlistRank,
+                      ),
                     ],
                   ),
+                  if (isInstantBooked || distanceKm != null) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (isInstantBooked)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: const Color(0xFFA7F3D0),
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.bolt_rounded,
+                                  size: 14,
+                                  color: Color(0xFF16A34A),
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Chốt suất tự động (Instant Book)',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF15803D),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (distanceKm != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.near_me_rounded,
+                                  size: 13.5,
+                                  color: _primary,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Cách điểm làm ${distanceKm.toStringAsFixed(1)} km',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF334155),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Divider(
@@ -557,7 +826,7 @@ class _EmployerApplicationDetailScreenState
               ),
             ),
 
-            // 2. FILE CV ĐÍNH KÈM (ƯU TIÊN HIỂN THỊ SỚM)
+            // 2. FILE CV ĐÍNH KÈM
             if (hasCv) ...[
               const SizedBox(height: 12),
               _card(
@@ -739,7 +1008,7 @@ class _EmployerApplicationDetailScreenState
               ),
             ],
 
-            // 4. THÔNG TIN BỔ SUNG & LỜI NHẮN
+            // 4. THÔNG TIN BỔ SUNG, CA/CHI NHÁNH ĐĂNG KÝ & LỜI NHẮN
             if (hasAdditionalInfo) ...[
               const SizedBox(height: 12),
               _card(
@@ -755,6 +1024,22 @@ class _EmployerApplicationDetailScreenState
                       ),
                     ),
                     const SizedBox(height: 12),
+                    if (branchLabels.isNotEmpty) ...[
+                      _infoRow(
+                        Icons.storefront_rounded,
+                        'Chi nhánh / Cơ sở đăng ký',
+                        branchLabels.join('\n'),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (shiftLabels.isNotEmpty) ...[
+                      _infoRow(
+                        Icons.access_time_rounded,
+                        'Khung ca đăng ký',
+                        shiftLabels.join('\n'),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     if (searchArea != null &&
                         searchArea.isNotEmpty) ...[
                       _infoRow(
@@ -845,8 +1130,7 @@ class _EmployerApplicationDetailScreenState
                       spacing: 8,
                       runSpacing: 8,
                       children: skills.map((s) {
-                        final skillMap =
-                        s['skill'] as Map<String, dynamic>?;
+                        final skillMap = _asMap(s['skill']);
                         final name =
                             skillMap?['name']?.toString() ??
                                 'Kỹ năng';
@@ -993,7 +1277,7 @@ class _EmployerApplicationDetailScreenState
       );
     }
 
-    if (status == 'REVIEWING') {
+    if (status == 'REVIEWING' || status == 'WAITLIST') {
       return Row(
         children: [
           Expanded(
@@ -1019,6 +1303,7 @@ class _EmployerApplicationDetailScreenState
           ),
           const SizedBox(width: 12),
           Expanded(
+            flex: status == 'WAITLIST' ? 2 : 1,
             child: SizedBox(
               height: 46,
               child: FilledButton.icon(
@@ -1030,9 +1315,9 @@ class _EmployerApplicationDetailScreenState
                   ),
                 ),
                 icon: const Icon(Icons.check_rounded, size: 18),
-                label: const Text(
-                  'Chấp nhận',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                label: Text(
+                  status == 'WAITLIST' ? 'Duyệt từ hàng chờ' : 'Chấp nhận',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
             ),
@@ -1042,8 +1327,7 @@ class _EmployerApplicationDetailScreenState
     }
 
     if (status == 'ACCEPTED') {
-      final appointment =
-      _application?['workAppointment'] as Map<String, dynamic>?;
+      final appointment = _asMap(_application?['workAppointment']);
       final aptStatus = appointment?['status']?.toString();
       final hasActiveAppointment = appointment != null &&
           (aptStatus == 'PENDING' || aptStatus == 'CONFIRMED');
@@ -1180,9 +1464,13 @@ class _EmployerApplicationDetailScreenState
     );
   }
 
-  Widget _statusBadge(String status) {
+  Widget _statusBadge(String status, {dynamic waitlistRank}) {
     final (label, color) = switch (status) {
       'REVIEWING' => ('Đang xem xét', const Color(0xFFD97706)),
+      'WAITLIST' => (
+      waitlistRank != null ? 'Hàng chờ #$waitlistRank' : 'Hàng chờ',
+      const Color(0xFF9333EA),
+      ),
       'ACCEPTED' => ('Đã nhận', const Color(0xFF16A34A)),
       'REJECTED' => ('Từ chối', const Color(0xFFDC2626)),
       'WITHDRAWN' => ('Đã rút đơn', const Color(0xFF64748B)),

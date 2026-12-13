@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  NotFoundException,
   Patch,
   Param,
   ParseUUIDPipe,
@@ -26,6 +27,8 @@ export class AdminJobsController {
       select: {
         id: true,
         title: true,
+        description: true,
+        requirements: true,
         salary: true,
         salaryType: true,
         location: true,
@@ -36,11 +39,59 @@ export class AdminJobsController {
             companyName: true,
           },
         },
+        _count: {
+          select: {
+            applications: true,
+          },
+        },
       },
       orderBy: {
         createdAt: 'desc',
       },
     });
+  }
+
+  @Get(':id')
+  async getJobDetail(@Param('id', ParseUUIDPipe) id: string) {
+    const job = await this.prisma.job.findUnique({
+      where: { id },
+      include: {
+        category: true,
+        branches: true,
+        shifts: true,
+        jobSkills: {
+          include: {
+            skill: true,
+          },
+        },
+        employer: {
+          select: {
+            id: true,
+            companyName: true,
+            contactName: true,
+            phone: true,
+            address: true,
+            verificationStatus: true,
+            user: {
+              select: {
+                email: true,
+              },
+            },
+          },
+        },
+        _count: {
+          select: {
+            applications: true,
+          },
+        },
+      },
+    });
+
+    if (!job) {
+      throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+    }
+
+    return job;
   }
 
   @Patch(':id/status')

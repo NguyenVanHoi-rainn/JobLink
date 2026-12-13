@@ -1,7 +1,10 @@
-﻿import 'package:dio/dio.dart';
+﻿import 'dart:async';
+import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -46,6 +49,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
 
   bool _isSaved = false;
   bool _alreadyApplied = false;
+  String? _appliedStatus;
   bool _loadingSimilarJobs = false;
   String? _similarJobsError;
 
@@ -160,7 +164,11 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
 
       List<Map<String, dynamic>> cvs = [];
       if (job.cvRequired) {
-        cvs = await _jobService.getMyCvs();
+        final rawCvs = await _jobService.getMyCvs();
+        cvs = rawCvs
+            .whereType()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
       }
 
       if (!mounted) return;
@@ -242,68 +250,6 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
     }
   }
 
-  Future<String?> _selectCv() async {
-    return showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Chọn CV ứng tuyển',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 14),
-                if (_cvs.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text('Bạn chưa tải CV lên hồ sơ.'),
-                  ),
-                ..._cvs.map((cv) {
-                  final id = cv['id']?.toString();
-                  final name = cv['fileName']?.toString() ?? 'CV';
-
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: primaryColor.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(
-                        Icons.picture_as_pdf_outlined,
-                        color: primaryColor,
-                      ),
-                    ),
-                    title: Text(name),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: id == null ? null : () => Navigator.pop(context, id),
-                  );
-                }),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.upload_file_rounded,
-                    color: primaryColor,
-                  ),
-                  title: const Text('Tải CV mới lên'),
-                  onTap: () => Navigator.pop(context, '__UPLOAD_CV__'),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Future<String?> _uploadCv() async {
     if (_uploadingCv) return null;
 
@@ -319,8 +265,8 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       return null;
     }
 
-    final fileSize = file.lengthSync() ?? await file.length();
-    if (fileSize == null || fileSize > 5 * 1024 * 1024) {
+    final fileSize = await File(path).length();
+    if (fileSize > 5 * 1024 * 1024) {
       _showMessage('CV không được vượt quá 5 MB.', error: true);
       return null;
     }
@@ -329,7 +275,11 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
     setState(() => _uploadingCv = true);
     try {
       await _workerProfileService.uploadCv(path, file.name);
-      final cvs = await _jobService.getMyCvs();
+      final rawCvs = await _jobService.getMyCvs();
+      final cvs = rawCvs
+          .whereType()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
       if (!mounted) return null;
       setState(() => _cvs = cvs);
       final uploaded = cvs.where(
@@ -363,34 +313,614 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
     }
   }
 
+  Future<Position?> _tryGetCurrentPosition() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return null;
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return null;
+      }
+
+      return await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 4),
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<_ApplySheetResult?> _openQuickApplySheet() async {
+    final hasShifts = job.shifts.isNotEmpty;
+    final hasBranches = job.branches.isNotEmpty;
+    final isFixedPackage = job.shiftSelectionMode == 'FIXED_PACKAGE';
+
+    final selectedShiftIds = <String>{};
+    if (hasShifts) {
+      if (isFixedPackage) {
+        selectedShiftIds.addAll(job.shifts.map((s) => s.id));
+      } else {
+        final targetCount = job.minShiftsPerWeek.clamp(1, job.shifts.length);
+        final availableShifts = job.shifts
+            .where((s) => s.acceptedCount < s.headcount)
+            .map((s) => s.id);
+        selectedShiftIds.addAll(availableShifts.take(targetCount));
+        if (selectedShiftIds.length < targetCount) {
+          for (final s in job.shifts) {
+            if (selectedShiftIds.length >= targetCount) break;
+            selectedShiftIds.add(s.id);
+          }
+        }
+      }
+    }
+
+    final selectedBranchIds = <String>{
+      if (hasBranches) job.branches.first.id,
+    };
+
+    String? selectedCvId =
+    _cvs.isNotEmpty ? _cvs.first['id']?.toString() : null;
+    var sheetUploadingCv = false;
+    final noteController = TextEditingController();
+
+    final result = await showModalBottomSheet<_ApplySheetResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              job.isFull
+                                  ? 'Đăng ký hàng chờ dự bị'
+                                  : (job.isInstantBook
+                                  ? 'Chốt suất làm việc ngay'
+                                  : 'Xác nhận ứng tuyển'),
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          if (job.isInstantBook && !job.isFull)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.bolt_rounded,
+                                    size: 14,
+                                    color: Color(0xFF16A34A),
+                                  ),
+                                  SizedBox(width: 3),
+                                  Text(
+                                    'Duyệt tự động',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF15803D),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        job.isFull
+                            ? 'Vị trí đã tạm đủ người. Hệ thống sẽ xếp bạn vào hàng chờ và tự động báo khi có suất trống.'
+                            : (job.isInstantBook
+                            ? 'Đạt điều kiện GPS & uy tín sẽ được nhận việc ngay lập tức.'
+                            : 'Chọn ca làm và chi nhánh thuận tiện nhất để nhà tuyển dụng duyệt nhanh.'),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.grey.shade600,
+                          height: 1.4,
+                        ),
+                      ),
+                      if (hasShifts) ...[
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            const Text(
+                              'Chọn ca làm việc',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              isFixedPackage
+                                  ? 'Bắt buộc trọn gói'
+                                  : 'Tối thiểu ${job.minShiftsPerWeek} ca (${selectedShiftIds.length} đã chọn)',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: primaryColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ...job.shifts.map((shift) {
+                          final checked = selectedShiftIds.contains(shift.id);
+                          final remaining =
+                          (shift.headcount - shift.acceptedCount)
+                              .clamp(0, shift.headcount);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: isFixedPackage
+                                  ? null
+                                  : () {
+                                setSheetState(() {
+                                  if (checked) {
+                                    if (selectedShiftIds.length >
+                                        job.minShiftsPerWeek) {
+                                      selectedShiftIds.remove(shift.id);
+                                    }
+                                  } else {
+                                    selectedShiftIds.add(shift.id);
+                                  }
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: checked
+                                      ? const Color(0xFFEFF6FF)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: checked
+                                        ? const Color(0xFF93C5FD)
+                                        : const Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      checked
+                                          ? Icons.check_box_rounded
+                                          : Icons.check_box_outline_blank_rounded,
+                                      size: 20,
+                                      color: checked
+                                          ? primaryColor
+                                          : const Color(0xFF94A3B8),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${shift.label}${shift.dayText.isNotEmpty ? ' (${shift.dayText})' : ''}',
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            shift.timeRangeText,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.grey.shade600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: remaining > 0
+                                            ? const Color(0xFFECFDF5)
+                                            : const Color(0xFFFEF3C7),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        remaining > 0
+                                            ? 'Còn $remaining/${shift.headcount}'
+                                            : 'Chờ suất',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: remaining > 0
+                                              ? const Color(0xFF15803D)
+                                              : const Color(0xFFB45309),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                      if (hasBranches) ...[
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            const Text(
+                              'Chọn chi nhánh ưu tiên',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              'Tối đa 3 cơ sở (${selectedBranchIds.length}/3)',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade600,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ...job.branches.map((branch) {
+                          final checked = selectedBranchIds.contains(branch.id);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () {
+                                setSheetState(() {
+                                  if (checked) {
+                                    if (selectedBranchIds.length > 1) {
+                                      selectedBranchIds.remove(branch.id);
+                                    }
+                                  } else if (selectedBranchIds.length < 3) {
+                                    selectedBranchIds.add(branch.id);
+                                  }
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: checked
+                                      ? const Color(0xFFEFF6FF)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: checked
+                                        ? const Color(0xFF93C5FD)
+                                        : const Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      checked
+                                          ? Icons.radio_button_checked_rounded
+                                          : Icons.radio_button_off_rounded,
+                                      size: 20,
+                                      color: checked
+                                          ? primaryColor
+                                          : const Color(0xFF94A3B8),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            branch.branchName,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          if (branch.address.isNotEmpty) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              branch.address,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${branch.acceptedCount}/${branch.headcount} suất',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                      if (job.cvRequired) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'CV đính kèm (Bắt buộc)',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (_cvs.isEmpty)
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Text(
+                              'Bạn chưa có CV. Nhấn "Tải CV PDF mới" bên dưới để bổ sung ngay.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          )
+                        else
+                          ..._cvs.map((cv) {
+                            final id = cv['id']?.toString();
+                            final name = cv['fileName']?.toString() ?? 'CV';
+                            final isChosen = id != null && id == selectedCvId;
+                            return ListTile(
+                              dense: true,
+                              contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              tileColor: isChosen
+                                  ? const Color(0xFFEFF6FF)
+                                  : Colors.transparent,
+                              leading: const Icon(
+                                Icons.picture_as_pdf_outlined,
+                                color: primaryColor,
+                              ),
+                              title: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              trailing: Icon(
+                                isChosen
+                                    ? Icons.check_circle_rounded
+                                    : Icons.circle_outlined,
+                                color: isChosen ? primaryColor : Colors.grey,
+                              ),
+                              onTap: id == null
+                                  ? null
+                                  : () => setSheetState(() => selectedCvId = id),
+                            );
+                          }),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: sheetUploadingCv
+                                ? null
+                                : () async {
+                              setSheetState(() => sheetUploadingCv = true);
+                              final newId = await _uploadCv();
+                              if (ctx.mounted) {
+                                setSheetState(() {
+                                  sheetUploadingCv = false;
+                                  if (newId != null) {
+                                    selectedCvId = newId;
+                                  }
+                                });
+                              }
+                            },
+                            icon: sheetUploadingCv
+                                ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                              ),
+                            )
+                                : const Icon(Icons.upload_file_rounded, size: 18),
+                            label: Text(
+                              sheetUploadingCv
+                                  ? 'Đang tải CV...'
+                                  : 'Tải CV PDF mới',
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: noteController,
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                          labelText: 'Lời nhắn nhanh (không bắt buộc)',
+                          hintText:
+                          'VD: Em ở gần chi nhánh, có thể đi làm ngay hôm nay',
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                            const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                            const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 50,
+                        child: FilledButton.icon(
+                          onPressed: sheetUploadingCv ||
+                              (job.cvRequired &&
+                                  (selectedCvId == null ||
+                                      selectedCvId!.isEmpty))
+                              ? null
+                              : () {
+                            Navigator.pop(
+                              sheetContext,
+                              _ApplySheetResult(
+                                cvId: selectedCvId,
+                                note: noteController.text.trim(),
+                                selectedShiftIds:
+                                selectedShiftIds.toList(),
+                                selectedBranchIds:
+                                selectedBranchIds.toList(),
+                              ),
+                            );
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: job.isFull
+                                ? const Color(0xFFD97706)
+                                : primaryColor,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: Icon(
+                            job.isInstantBook && !job.isFull
+                                ? Icons.bolt_rounded
+                                : Icons.send_rounded,
+                          ),
+                          label: Text(
+                            job.isFull
+                                ? 'Xác nhận vào hàng chờ'
+                                : (job.isInstantBook
+                                ? 'Chốt suất ngay'
+                                : 'Gửi hồ sơ ứng tuyển'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      noteController.dispose();
+    });
+    return result;
+  }
+
   Future<void> _apply() async {
     if (_applying || _uploadingCv || _alreadyApplied) return;
     if (!await _requireAuthentication('ứng tuyển công việc')) return;
 
     FocusManager.instance.primaryFocus?.unfocus();
 
-    String? cvId;
-
-    if (job.cvRequired) {
-      final selectedCv = await _selectCv();
-      if (!mounted) return;
-      if (selectedCv == '__UPLOAD_CV__') {
-        cvId = await _uploadCv();
-      } else {
-        cvId = selectedCv;
-      }
-      if (cvId == null || !mounted) return;
-    }
+    final sheetResult = await _openQuickApplySheet();
+    if (sheetResult == null || !mounted) return;
 
     setState(() => _applying = true);
 
     try {
-      await _jobService.applyToJob(jobId: job.id, cvId: cvId);
+      final position = await _tryGetCurrentPosition();
+      final created = await _jobService.applyToJob(
+        jobId: job.id,
+        cvId: sheetResult.cvId,
+        note: sheetResult.note,
+        selectedShiftIds: sheetResult.selectedShiftIds,
+        selectedBranchIds: sheetResult.selectedBranchIds,
+        currentLat: position?.latitude,
+        currentLng: position?.longitude,
+      );
 
       if (!mounted) return;
 
-      setState(() => _alreadyApplied = true);
-      _showMessage('Ứng tuyển thành công!');
+      final resultStatus = created['status']?.toString() ?? 'APPLIED';
+      final waitlistRank = created['waitlistRank'];
+
+      setState(() {
+        _alreadyApplied = true;
+        _appliedStatus = resultStatus;
+      });
+
+      if (resultStatus == 'ACCEPTED') {
+        _showMessage(
+          'Chúc mừng! Bạn đã chốt suất thành công (Instant Book). Hãy kiểm tra mục Hoạt động để xác nhận ca làm.',
+        );
+      } else if (resultStatus == 'WAITLIST') {
+        _showMessage(
+          'Bạn đã vào hàng chờ dự bị${waitlistRank != null ? ' (#$waitlistRank)' : ''}. Hệ thống sẽ báo ngay khi có suất trống!',
+        );
+      } else {
+        _showMessage('Ứng tuyển thành công!');
+      }
     } on DioException catch (e) {
       _showMessage(_dioMessage(e, 'Ứng tuyển thất bại'), error: true);
     } finally {
@@ -445,6 +975,25 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
         : job.scheduleText;
 
     final rows = <Widget>[
+      _DetailRow(
+        icon: Icons.groups_outlined,
+        label: 'Chỉ tiêu tuyển',
+        value: '${job.headcount} người (${job.headcountSummaryText})',
+      ),
+      _DetailRow(
+        icon: job.isInstantBook
+            ? Icons.bolt_rounded
+            : Icons.fact_check_outlined,
+        label: 'Hình thức nhận',
+        value: job.hireModeText,
+      ),
+      if (job.maxRadiusKm != null)
+        _DetailRow(
+          icon: Icons.radar_rounded,
+          label: 'Phạm vi GPS',
+          value:
+          'Ưu tiên ứng viên trong bán kính ${job.maxRadiusKm!.toStringAsFixed(0)} km',
+        ),
       if (hasCategory)
         _DetailRow(
           icon: Icons.category_outlined,
@@ -485,10 +1034,248 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
     );
   }
 
+  Widget _buildShiftsCard() {
+    final isFixedPackage = job.shiftSelectionMode == 'FIXED_PACKAGE';
+    return _SectionCard(
+      title: 'Khung ca làm việc (${job.shifts.length} ca)',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              isFixedPackage
+                  ? 'Nhận trọn gói toàn bộ các ca làm việc bên dưới'
+                  : 'Tự chọn ca linh hoạt (tối thiểu ${job.minShiftsPerWeek} ca/tuần)',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1D4ED8),
+              ),
+            ),
+          ),
+          ...job.shifts.asMap().entries.map((entry) {
+            final isLast = entry.key == job.shifts.length - 1;
+            final shift = entry.value;
+            final remaining = (shift.headcount - shift.acceptedCount)
+                .clamp(0, shift.headcount);
+            return Container(
+              margin: EdgeInsets.only(bottom: isLast ? 0 : 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: primaryColor.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.access_time_filled_rounded,
+                      size: 19,
+                      color: primaryColor,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${shift.label}${shift.dayText.isNotEmpty ? ' • ${shift.dayText}' : ''}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          shift.timeRangeText,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: remaining > 0
+                          ? const Color(0xFFECFDF5)
+                          : const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      remaining > 0
+                          ? 'Còn $remaining/${shift.headcount} suất'
+                          : 'Đủ suất (Chờ)',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: remaining > 0
+                            ? const Color(0xFF15803D)
+                            : const Color(0xFFB45309),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBranchesCard() {
+    return _SectionCard(
+      title: 'Cơ sở / Chi nhánh tuyển dụng (${job.branches.length})',
+      child: Column(
+        children: job.branches.asMap().entries.map((entry) {
+          final isLast = entry.key == job.branches.length - 1;
+          final branch = entry.value;
+          return Container(
+            margin: EdgeInsets.only(bottom: isLast ? 0 : 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.storefront_rounded,
+                    size: 19,
+                    color: primaryColor,
+                  ),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        branch.branchName,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      if (branch.address.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          branch.address,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Colors.grey.shade600,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${branch.acceptedCount}/${branch.headcount} suất',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: primaryColor,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final distanceKm = _effectiveDistanceKm;
     final hasRequirementsText = job.requirements?.trim().isNotEmpty == true;
+    final hasBranchMarkers = job.branches.any(
+          (b) => b.latitude != 0 && b.longitude != 0,
+    );
+    final showMap = job.hasCoordinates || hasBranchMarkers;
+
+    final mapCenter = job.hasCoordinates
+        ? LatLng(job.latitude!, job.longitude!)
+        : (hasBranchMarkers
+        ? LatLng(
+      job.branches.first.latitude,
+      job.branches.first.longitude,
+    )
+        : const LatLng(10.7769, 106.7009));
+
+    final markers = <Marker>[
+      if (hasBranchMarkers)
+        ...job.branches
+            .where((b) => b.latitude != 0 && b.longitude != 0)
+            .map(
+              (b) => Marker(
+            point: LatLng(b.latitude, b.longitude),
+            width: 40,
+            height: 40,
+            child: const Icon(
+              Icons.location_on_rounded,
+              size: 38,
+              color: Colors.red,
+            ),
+          ),
+        )
+      else if (job.hasCoordinates)
+        Marker(
+          point: LatLng(job.latitude!, job.longitude!),
+          width: 40,
+          height: 40,
+          child: const Icon(
+            Icons.location_on_rounded,
+            size: 38,
+            color: Colors.red,
+          ),
+        ),
+    ];
+
+    final applyButtonText = _alreadyApplied
+        ? (_appliedStatus == 'ACCEPTED'
+        ? 'Đã chốt suất thành công'
+        : (_appliedStatus == 'WAITLIST'
+        ? 'Đã vào hàng chờ dự bị'
+        : 'Đã ứng tuyển'))
+        : job.isFull
+        ? 'Đăng ký hàng chờ dự bị'
+        : job.isInstantBook
+        ? (_uploadingCv ? 'Đang tải CV...' : 'Chốt suất làm việc ngay')
+        : job.cvRequired
+        ? (_uploadingCv ? 'Đang tải CV...' : 'Chọn CV và ứng tuyển')
+        : 'Ứng tuyển ngay';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FB),
@@ -560,6 +1347,14 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                 reasons: widget.aiReasons,
               ),
             ],
+            if (job.shifts.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              _buildShiftsCard(),
+            ],
+            if (job.branches.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              _buildBranchesCard(),
+            ],
             const SizedBox(height: 18),
             _SectionCard(
               title: 'Mô tả công việc',
@@ -585,7 +1380,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
             ],
             const SizedBox(height: 18),
             _buildGeneralInfoCard(),
-            if (job.hasCoordinates) ...[
+            if (showMap) ...[
               const SizedBox(height: 18),
               _SectionCard(
                 title: 'Nơi làm việc',
@@ -599,11 +1394,11 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                         width: double.infinity,
                         child: FlutterMap(
                           options: MapOptions(
-                            initialCenter: LatLng(
-                              job.latitude!,
-                              job.longitude!,
-                            ),
-                            initialZoom: 15.0,
+                            initialCenter: mapCenter,
+                            initialZoom:
+                            hasBranchMarkers && job.branches.length > 1
+                                ? 12.5
+                                : 15.0,
                             interactionOptions: const InteractionOptions(
                               flags: InteractiveFlag.none,
                             ),
@@ -615,20 +1410,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                               userAgentPackageName:
                               'com.joblink.joblink_mobile',
                             ),
-                            MarkerLayer(
-                              markers: [
-                                Marker(
-                                  point: LatLng(job.latitude!, job.longitude!),
-                                  width: 40,
-                                  height: 40,
-                                  child: const Icon(
-                                    Icons.location_on_rounded,
-                                    size: 38,
-                                    color: Colors.red,
-                                  ),
-                                ),
-                              ],
-                            ),
+                            MarkerLayer(markers: markers),
                           ],
                         ),
                       ),
@@ -667,7 +1449,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                         TextButton.icon(
                           onPressed: () async {
                             final uri = Uri.parse(
-                              'https://www.google.com/maps/search/?api=1&query=${job.latitude},${job.longitude}',
+                              'https://www.google.com/maps/search/?api=1&query=${mapCenter.latitude},${mapCenter.longitude}',
                             );
                             if (await canLaunchUrl(uri)) {
                               await launchUrl(
@@ -852,7 +1634,9 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                   ? null
                   : _apply,
               style: FilledButton.styleFrom(
-                backgroundColor: primaryColor,
+                backgroundColor: job.isFull && !_alreadyApplied
+                    ? const Color(0xFFD97706)
+                    : primaryColor,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(15),
                 ),
@@ -869,16 +1653,12 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                   : Icon(
                 _alreadyApplied
                     ? Icons.check_circle_outline_rounded
-                    : Icons.send_rounded,
+                    : (job.isInstantBook && !job.isFull
+                    ? Icons.bolt_rounded
+                    : Icons.send_rounded),
               ),
               label: Text(
-                _alreadyApplied
-                    ? 'Đã ứng tuyển'
-                    : job.cvRequired
-                    ? _uploadingCv
-                    ? 'Đang tải CV...'
-                    : 'Chọn CV và ứng tuyển'
-                    : 'Ứng tuyển ngay',
+                applyButtonText,
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
@@ -890,6 +1670,20 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       ),
     );
   }
+}
+
+class _ApplySheetResult {
+  const _ApplySheetResult({
+    this.cvId,
+    this.note,
+    this.selectedShiftIds = const [],
+    this.selectedBranchIds = const [],
+  });
+
+  final String? cvId;
+  final String? note;
+  final List<String> selectedShiftIds;
+  final List<String> selectedBranchIds;
 }
 
 class _HeaderCard extends StatelessWidget {
@@ -1050,20 +1844,34 @@ class _HeaderCard extends StatelessWidget {
               ),
             ],
           ),
-          if (job.cvRequired) ...[
-            const SizedBox(height: 12),
-            const Wrap(
-              spacing: 7,
-              runSpacing: 7,
-              children: [
-                _DetailBadge(
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              _DetailBadge(
+                label: job.isFull
+                    ? 'Đủ chỉ tiêu (${job.acceptedCount}/${job.headcount})'
+                    : job.headcountSummaryText,
+                icon: Icons.groups_rounded,
+                color: job.isFull
+                    ? const Color(0xFFD97706)
+                    : const Color(0xFF0284C7),
+              ),
+              if (job.isInstantBook)
+                const _DetailBadge(
+                  label: 'Chốt suất tự động',
+                  icon: Icons.bolt_rounded,
+                  color: Color(0xFF16A34A),
+                ),
+              if (job.cvRequired)
+                const _DetailBadge(
                   label: 'Yêu cầu CV',
                   icon: Icons.description_outlined,
                   color: Color(0xFF1D4ED8),
                 ),
-              ],
-            ),
-          ],
+            ],
+          ),
           const SizedBox(height: 15),
           Container(
             width: double.infinity,
@@ -1589,6 +2397,20 @@ class _SimilarJobCard extends StatelessWidget {
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (job.isInstantBook)
+                    const _CardBottomTag(
+                      icon: Icons.bolt_rounded,
+                      text: 'Chốt tự động',
+                      backgroundColor: Color(0xFFECFDF5),
+                      textColor: Color(0xFF15803D),
+                      borderColor: Color(0xFFA7F3D0),
+                    ),
+                  _CardBottomTag(
+                    icon: Icons.groups_rounded,
+                    text: job.headcountSummaryText,
+                    backgroundColor: const Color(0xFFF0F9FF),
+                    textColor: const Color(0xFF0369A1),
+                  ),
                   _CardBottomTag(
                     text: job.cvText,
                     backgroundColor: job.cvRequired
@@ -1740,7 +2562,6 @@ class _DetailRow extends StatelessWidget {
     required this.label,
     this.value,
     this.customValue,
-    this.trailingBadge,
     this.last = false,
   });
 
@@ -1748,7 +2569,6 @@ class _DetailRow extends StatelessWidget {
   final String label;
   final String? value;
   final Widget? customValue;
-  final Widget? trailingBadge;
   final bool last;
 
   @override
@@ -1784,10 +2604,6 @@ class _DetailRow extends StatelessWidget {
                     value!,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                if (trailingBadge != null) ...[
-                  const SizedBox(height: 6),
-                  trailingBadge!,
-                ],
               ],
             ),
           ),

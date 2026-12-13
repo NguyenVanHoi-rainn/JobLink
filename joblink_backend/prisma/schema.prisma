@@ -38,6 +38,9 @@ model WorkerProfile {
   phone                 String?              @db.VarChar(20)
   avatarUrl             String?              @map("avatar_url")
   bio                   String?
+  birthYear             Int?                 @map("birth_year")
+  gender                String?              @db.VarChar(20)
+  heightCm              Int?                 @map("height_cm")
   searchArea            String?              @map("search_area") @db.VarChar(255)
   latitude              Decimal?             @db.Decimal(10, 7)
   longitude             Decimal?             @db.Decimal(10, 7)
@@ -49,9 +52,11 @@ model WorkerProfile {
   completedAppointments Int                  @default(0) @map("completed_appointments")
   noShowCount           Int                  @default(0) @map("no_show_count")
   reliabilityScore      Decimal              @default(100.00) @map("reliability_score") @db.Decimal(5, 2)
+  restrictedUntil       DateTime?            @map("restricted_until")
   isAvailableNow        Boolean              @default(false) @map("is_available_now")
   availableUntil        DateTime?            @map("available_until")
   isPhoneVerified       Boolean              @default(false) @map("is_phone_verified")
+  isIdentityVerified    Boolean              @default(false) @map("is_identity_verified")
   applications          Application[]
   cvs                   CV[]
   recommendations       JobRecommendation[]
@@ -63,6 +68,7 @@ model WorkerProfile {
   user                  User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   workerSkills          WorkerSkill[]
   employerReviews       EmployerReview[]
+  reliabilityLogs       ReliabilityLog[]
 
   @@index([phone])
   @@map("worker_profiles")
@@ -148,10 +154,13 @@ model WorkerAvailability {
 model Skill {
   id           String        @id @default(uuid()) @db.Uuid
   name         String        @unique @db.VarChar(150)
+  categoryId   String?       @map("category_id") @db.Uuid
   status       Boolean       @default(true)
+  category     Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   jobSkills    JobSkill[]
   workerSkills WorkerSkill[]
 
+  @@index([categoryId])
   @@map("skills")
 }
 
@@ -169,6 +178,7 @@ model Category {
   id               String           @id @default(uuid()) @db.Uuid
   name             String           @unique @db.VarChar(150)
   status           Boolean          @default(true)
+  skills           Skill[]
   jobs             Job[]
   workerCategories WorkerCategory[]
 
@@ -186,51 +196,95 @@ model WorkerCategory {
 }
 
 model Job {
-  id               String              @id @default(uuid()) @db.Uuid
-  employerId       String              @map("employer_id") @db.Uuid
-  categoryId       String              @map("category_id") @db.Uuid
-  title            String              @db.VarChar(255)
-  description      String
-  requirements     String?
-  salary           Decimal?            @db.Decimal(15, 2)
-  location         String              @db.VarChar(255)
-  latitude         Decimal?            @db.Decimal(10, 7)
-  longitude        Decimal?            @db.Decimal(10, 7)
-  cvRequired       Boolean             @default(false) @map("cv_required")
-  deadline         DateTime?
-  status           JobStatus           @default(DRAFT)
-  createdAt        DateTime            @default(now()) @map("created_at")
-  updatedAt        DateTime            @updatedAt @map("updated_at")
-  endTime          DateTime?           @map("end_time") @db.Time(6)
-  salaryType       SalaryType          @default(HOURLY) @map("salary_type")
-  shiftType        ShiftType           @default(FLEXIBLE) @map("shift_type")
-  startTime        DateTime?           @map("start_time") @db.Time(6)
-  workType         WorkType?           @map("work_type")
-  flexibleSchedule Boolean             @default(false) @map("flexible_schedule")
-  payoutFrequency  PayoutFrequency?    @map("payout_frequency")
-  contactPerson    String?             @map("contact_person") @db.VarChar(150)
-  contactPhone     String?             @map("contact_phone") @db.VarChar(20)
-  experienceLevel  ExperienceLevel?    @map("experience_level")
-  moderationReason String?             @map("moderation_reason")
-  benefits         String?
-  headcount        Int                 @default(1)
-  workDays         DayOfWeek[]         @default([]) @map("work_days")
-  applications     Application[]
-  conversations    Conversation[]
-  invitations      JobInvitation[]
-  recommendations  JobRecommendation[]
-  jobSkills        JobSkill[]
-  category         Category            @relation(fields: [categoryId], references: [id])
-  employer         EmployerProfile     @relation(fields: [employerId], references: [id], onDelete: Cascade)
-  savedJobs        SavedJob[]
+  id                  String              @id @default(uuid()) @db.Uuid
+  employerId          String              @map("employer_id") @db.Uuid
+  categoryId          String              @map("category_id") @db.Uuid
+  title               String              @db.VarChar(255)
+  description         String
+  requirements        String?
+  salary              Decimal?            @db.Decimal(15, 2)
+  location            String              @db.VarChar(255)
+  latitude            Decimal?            @db.Decimal(10, 7)
+  longitude           Decimal?            @db.Decimal(10, 7)
+  cvRequired          Boolean             @default(false) @map("cv_required")
+  deadline            DateTime?
+  status              JobStatus           @default(DRAFT)
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+  endTime             DateTime?           @map("end_time") @db.Time(6)
+  salaryType          SalaryType          @default(HOURLY) @map("salary_type")
+  shiftType           ShiftType           @default(FLEXIBLE) @map("shift_type")
+  startTime           DateTime?           @map("start_time") @db.Time(6)
+  workType            WorkType?           @map("work_type")
+  flexibleSchedule    Boolean             @default(false) @map("flexible_schedule")
+  payoutFrequency     PayoutFrequency?    @map("payout_frequency")
+  contactPerson       String?             @map("contact_person") @db.VarChar(150)
+  contactPhone        String?             @map("contact_phone") @db.VarChar(20)
+  experienceLevel     ExperienceLevel?    @map("experience_level")
+  moderationReason    String?             @map("moderation_reason")
+  benefits            String?
+  headcount           Int                 @default(1)
+  acceptedCount       Int                 @default(0) @map("accepted_count")
+  hireMode            JobHireMode         @default(MANUAL) @map("hire_mode")
+  shiftSelectionMode  ShiftSelectionMode  @default(FLEXIBLE_SHIFT) @map("shift_selection_mode")
+  minShiftsPerWeek    Int                 @default(1) @map("min_shifts_per_week")
+  autoCloseWhenFull   Boolean             @default(true) @map("auto_close_when_full")
+  maxRadiusKm         Decimal?            @map("max_radius_km") @db.Decimal(6, 2)
+  minReliabilityScore Decimal             @default(70.00) @map("min_reliability_score") @db.Decimal(5, 2)
+  requireReconfirm    Boolean             @default(true) @map("require_reconfirm")
+  workDays            DayOfWeek[]         @default([]) @map("work_days")
+  branches            JobBranch[]
+  shifts              JobShift[]
+  applications        Application[]
+  conversations       Conversation[]
+  invitations         JobInvitation[]
+  recommendations     JobRecommendation[]
+  jobSkills           JobSkill[]
+  category            Category            @relation(fields: [categoryId], references: [id])
+  employer            EmployerProfile     @relation(fields: [employerId], references: [id], onDelete: Cascade)
+  savedJobs           SavedJob[]
 
   @@index([employerId])
   @@index([categoryId])
   @@index([status])
+  @@index([hireMode])
   @@index([createdAt])
   @@index([salaryType])
   @@index([shiftType])
   @@map("jobs")
+}
+
+model JobBranch {
+  id                   String        @id @default(uuid()) @db.Uuid
+  jobId                String        @map("job_id") @db.Uuid
+  branchName           String        @map("branch_name") @db.VarChar(255)
+  address              String        @db.VarChar(255)
+  latitude             Decimal       @db.Decimal(10, 7)
+  longitude            Decimal       @db.Decimal(10, 7)
+  headcount            Int           @default(1)
+  acceptedCount        Int           @default(0) @map("accepted_count")
+  job                  Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  assignedApplications Application[] @relation("AssignedBranch")
+
+  @@index([jobId])
+  @@index([latitude, longitude])
+  @@map("job_branches")
+}
+
+model JobShift {
+  id            String     @id @default(uuid()) @db.Uuid
+  jobId         String     @map("job_id") @db.Uuid
+  label         String     @db.VarChar(150)
+  dayOfWeek     DayOfWeek? @map("day_of_week")
+  shiftDate     DateTime?  @map("shift_date") @db.Date
+  startMinute   Int        @map("start_minute")
+  endMinute     Int        @map("end_minute")
+  headcount     Int        @default(1)
+  acceptedCount Int        @default(0) @map("accepted_count")
+  job           Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+  @@map("job_shifts")
 }
 
 model JobSkill {
@@ -244,26 +298,52 @@ model JobSkill {
 }
 
 model Application {
-  id              String            @id @default(uuid()) @db.Uuid
-  jobId           String            @map("job_id") @db.Uuid
-  workerId        String            @map("worker_id") @db.Uuid
-  cvId            String?           @map("cv_id") @db.Uuid
-  status          ApplicationStatus @default(APPLIED)
-  note            String?
-  appliedAt       DateTime          @default(now()) @map("applied_at")
-  updatedAt       DateTime          @updatedAt @map("updated_at")
-  cv              CV?               @relation(fields: [cvId], references: [id])
-  job             Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  worker          WorkerProfile     @relation(fields: [workerId], references: [id], onDelete: Cascade)
-  candidateMatch  CandidateMatch?
-  workAppointment WorkAppointment?
-  conversation    Conversation?
+  id                String            @id @default(uuid()) @db.Uuid
+  jobId             String            @map("job_id") @db.Uuid
+  workerId          String            @map("worker_id") @db.Uuid
+  cvId              String?           @map("cv_id") @db.Uuid
+  status            ApplicationStatus @default(APPLIED)
+  note              String?
+  selectedShiftIds  String[]          @default([]) @map("selected_shift_ids") @db.Uuid
+  selectedBranchIds String[]          @default([]) @map("selected_branch_ids") @db.Uuid
+  assignedBranchId  String?           @map("assigned_branch_id") @db.Uuid
+  shiftMatchRate    Decimal           @default(0.00) @map("shift_match_rate") @db.Decimal(5, 2)
+  distanceKm        Decimal?          @map("distance_km") @db.Decimal(6, 2)
+  waitlistRank      Int?              @map("waitlist_rank")
+  offerExpiresAt    DateTime?         @map("offer_expires_at")
+  reconfirmedAt     DateTime?         @map("reconfirmed_at")
+  arrivedAt         DateTime?         @map("arrived_at")
+  appliedAt         DateTime          @default(now()) @map("applied_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+  cv                CV?               @relation(fields: [cvId], references: [id])
+  job               Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  worker            WorkerProfile     @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  assignedBranch    JobBranch?        @relation("AssignedBranch", fields: [assignedBranchId], references: [id], onDelete: SetNull)
+  candidateMatch    CandidateMatch?
+  workAppointment   WorkAppointment?
+  conversation      Conversation?
 
   @@unique([jobId, workerId])
   @@index([jobId])
   @@index([workerId])
   @@index([status])
+  @@index([jobId, status, shiftMatchRate, distanceKm])
   @@map("applications")
+}
+
+model ReliabilityLog {
+  id            String        @id @default(uuid()) @db.Uuid
+  workerId      String        @map("worker_id") @db.Uuid
+  jobId         String?       @map("job_id") @db.Uuid
+  applicationId String?       @map("application_id") @db.Uuid
+  delta         Decimal       @db.Decimal(5, 2)
+  reason        String        @db.VarChar(100)
+  note          String?
+  createdAt     DateTime      @default(now()) @map("created_at")
+  worker        WorkerProfile @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, createdAt])
+  @@map("reliability_logs")
 }
 
 model JobInvitation {
@@ -561,8 +641,19 @@ enum ExperienceLevel {
 enum JobStatus {
   DRAFT
   PUBLISHED
+  FULL
   CLOSED
   HIDDEN
+}
+
+enum JobHireMode {
+  MANUAL
+  INSTANT_BOOK
+}
+
+enum ShiftSelectionMode {
+  FLEXIBLE_SHIFT
+  FIXED_PACKAGE
 }
 
 enum SalaryType {
@@ -584,9 +675,14 @@ enum ShiftType {
 enum ApplicationStatus {
   APPLIED
   REVIEWING
+  SHORTLISTED
   ACCEPTED
+  WAITLIST
   REJECTED
   WITHDRAWN
+  AUTO_RELEASED
+  NO_SHOW
+  COMPLETED
 }
 
 enum InvitationStatus {

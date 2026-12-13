@@ -24,8 +24,6 @@ export class ReportsService {
         .trim()
         .toUpperCase();
 
-    // Không cho tự report chính mình
-    // nếu targetType là USER.
     if (
       targetType === 'USER' &&
       dto.targetId === reporterId
@@ -35,15 +33,12 @@ export class ReportsService {
       );
     }
 
-    // Kiểm tra target tồn tại đối với
-    // các loại hiện JobLink đang sử dụng.
     if (targetType === 'USER') {
       const user =
         await this.prisma.user.findUnique({
           where: {
             id: dto.targetId,
           },
-
           select: {
             id: true,
           },
@@ -62,7 +57,6 @@ export class ReportsService {
           where: {
             id: dto.targetId,
           },
-
           select: {
             id: true,
           },
@@ -81,15 +75,12 @@ export class ReportsService {
           where: {
             id: dto.targetId,
           },
-
           select: {
             id: true,
-
             members: {
               where: {
                 userId: reporterId,
               },
-
               select: {
                 userId: true,
               },
@@ -112,17 +103,13 @@ export class ReportsService {
       }
     }
 
-    // Ngăn spam cùng một report đang OPEN/REVIEWING.
     const existing =
       await this.prisma.report.findFirst({
         where: {
           reporterId,
-
           targetType,
-
           targetId:
             dto.targetId,
-
           status: {
             in: [
               'OPEN',
@@ -141,19 +128,14 @@ export class ReportsService {
     return this.prisma.report.create({
       data: {
         reporterId,
-
         targetType,
-
         targetId:
           dto.targetId,
-
         reason:
           dto.reason.trim(),
-
         description:
           dto.description?.trim() ||
           null,
-
         status:
           'OPEN',
       },
@@ -167,7 +149,6 @@ export class ReportsService {
       where: {
         reporterId,
       },
-
       orderBy: {
         createdAt: 'desc',
       },
@@ -203,17 +184,93 @@ export class ReportsService {
     return report;
   }
 
+  private async enrichAdminReport(report: any) {
+    const workerProfile = report.reporter?.workerProfile as
+      | { fullName?: string; name?: string }
+      | null
+      | undefined;
+    const employerProfile = report.reporter?.employerProfile as
+      | { companyName?: string; contactName?: string }
+      | null
+      | undefined;
+
+    const reporterName =
+      employerProfile?.companyName ||
+      employerProfile?.contactName ||
+      workerProfile?.fullName ||
+      workerProfile?.name ||
+      report.reporter?.email ||
+      'Người dùng hệ thống';
+
+    let resolvedTargetType = report.targetType;
+    let targetName = `Đối tượng #${String(report.targetId).slice(0, 8)}`;
+
+    if (report.targetType === 'JOB') {
+      const job = await this.prisma.job.findUnique({
+        where: { id: report.targetId },
+        select: { title: true },
+      });
+      targetName = job?.title ?? 'Tin tuyển dụng đã bị xóa';
+    } else if (
+      report.targetType === 'USER' ||
+      report.targetType === 'WORKER' ||
+      report.targetType === 'EMPLOYER'
+    ) {
+      const targetUser = await this.prisma.user.findUnique({
+        where: { id: report.targetId },
+        select: {
+          email: true,
+          role: true,
+          employerProfile: {
+            select: { companyName: true, contactName: true },
+          },
+          workerProfile: true,
+        },
+      });
+
+      if (targetUser) {
+        resolvedTargetType =
+          targetUser.role === 'EMPLOYER' ? 'EMPLOYER' : 'WORKER';
+        const tWorker = targetUser.workerProfile as
+          | { fullName?: string; name?: string }
+          | null
+          | undefined;
+        targetName =
+          targetUser.employerProfile?.companyName ||
+          targetUser.employerProfile?.contactName ||
+          tWorker?.fullName ||
+          tWorker?.name ||
+          targetUser.email;
+      } else {
+        targetName = 'Tài khoản không còn tồn tại';
+      }
+    } else if (report.targetType === 'CONVERSATION') {
+      targetName = `Cuộc trò chuyện #${String(report.targetId).slice(0, 8)}`;
+    }
+
+    return {
+      ...report,
+      targetType: resolvedTargetType,
+      targetName,
+      reporterName,
+      reporterEmail: report.reporter?.email ?? '',
+      reporterRole: report.reporter?.role ?? 'WORKER',
+    };
+  }
+
   async getAdminReports(
     status?: string,
   ) {
-    return this.prisma.report.findMany({
+    const normalizedStatus =
+      status === 'DISMISSED' ? 'REJECTED' : status;
+
+    const reports = await this.prisma.report.findMany({
       where: {
-        ...(status && {
+        ...(normalizedStatus && {
           status:
-            status as any,
+            normalizedStatus as any,
         }),
       },
-
       include: {
         reporter: {
           select: {
@@ -221,14 +278,24 @@ export class ReportsService {
             email: true,
             role: true,
             status: true,
+            employerProfile: {
+              select: {
+                companyName: true,
+                contactName: true,
+              },
+            },
+            workerProfile: true,
           },
         },
       },
-
       orderBy: {
         createdAt: 'desc',
       },
     });
+
+    return Promise.all(
+      reports.map((report) => this.enrichAdminReport(report)),
+    );
   }
 
   async getAdminReportById(
@@ -239,7 +306,6 @@ export class ReportsService {
         where: {
           id: reportId,
         },
-
         include: {
           reporter: {
             select: {
@@ -247,6 +313,13 @@ export class ReportsService {
               email: true,
               role: true,
               status: true,
+              employerProfile: {
+                select: {
+                  companyName: true,
+                  contactName: true,
+                },
+              },
+              workerProfile: true,
             },
           },
         },
@@ -258,7 +331,48 @@ export class ReportsService {
       );
     }
 
-    return report;
+    return this.enrichAdminReport(report);
+  }
+
+  async updateAdminReport(
+    reportId: string,
+    dto: {
+      status: string;
+      action?: string;
+      resolutionNote?: string;
+    },
+  ) {
+    const report = await this.prisma.report.findUnique({
+      where: { id: reportId },
+    });
+
+    if (!report) {
+      throw new NotFoundException('Không tìm thấy báo cáo');
+    }
+
+    const dbStatus =
+      dto.status === 'DISMISSED' ? 'REJECTED' : dto.status;
+
+    if (!['OPEN', 'REVIEWING', 'RESOLVED', 'REJECTED'].includes(dbStatus)) {
+      throw new BadRequestException('Trạng thái báo cáo không hợp lệ');
+    }
+
+    if (dbStatus === 'RESOLVED' && dto.action === 'HIDE_JOB') {
+      await this.prisma.job.updateMany({
+        where: { id: report.targetId },
+        data: { status: 'HIDDEN' },
+      });
+    }
+
+    const isFinal = dbStatus === 'RESOLVED' || dbStatus === 'REJECTED';
+
+    return this.prisma.report.update({
+      where: { id: reportId },
+      data: {
+        status: dbStatus as any,
+        ...(isFinal ? { resolvedAt: new Date() } : {}),
+      },
+    });
   }
 
   async startReview(
@@ -289,7 +403,6 @@ export class ReportsService {
       where: {
         id: reportId,
       },
-
       data: {
         status:
           'REVIEWING',
@@ -325,11 +438,9 @@ export class ReportsService {
       where: {
         id: reportId,
       },
-
       data: {
         status:
           'RESOLVED',
-
         resolvedAt:
           new Date(),
       },
@@ -364,11 +475,9 @@ export class ReportsService {
       where: {
         id: reportId,
       },
-
       data: {
         status:
           'REJECTED',
-
         resolvedAt:
           new Date(),
       },

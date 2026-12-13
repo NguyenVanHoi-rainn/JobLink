@@ -10,8 +10,20 @@ export const jobService = {
     return response.data;
   },
 
-  updateJobStatus: async (jobId: string, status: AdminJobStatus) => {
-    const response = await api.patch(`/admin/jobs/${jobId}/status`, { status });
+  getJobById: async (jobId: string) => {
+    const response = await api.get(`/admin/jobs/${jobId}`);
+    return response.data;
+  },
+
+  updateJobStatus: async (
+    jobId: string,
+    status: AdminJobStatus,
+    payload?: { reason?: string },
+  ) => {
+    const response = await api.patch(`/admin/jobs/${jobId}/status`, {
+      status,
+      ...(payload ?? {}),
+    });
     return response.data;
   },
 };

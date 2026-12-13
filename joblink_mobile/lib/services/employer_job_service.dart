@@ -1,3 +1,4 @@
+
 import 'package:dio/dio.dart';
 
 import '../core/network/api_client.dart';
@@ -24,8 +25,15 @@ class EmployerJobService {
     return _extractList(response.data);
   }
 
-  Future<List<Map<String, dynamic>>> getSkills() async {
-    final response = await _dio.get('/employers/me/jobs/meta/skills');
+  Future<List<Map<String, dynamic>>> getSkills({
+    String? categoryId,
+  }) async {
+    final response = await _dio.get(
+      '/employers/me/jobs/meta/skills',
+      queryParameters: (categoryId != null && categoryId.isNotEmpty)
+          ? {'categoryId': categoryId}
+          : null,
+    );
     return _extractList(response.data);
   }
 
@@ -33,6 +41,13 @@ class EmployerJobService {
     final response = await _dio.post(
       '/employers/me/jobs/quick-parse',
       data: {'prompt': prompt.trim()},
+    );
+    return _extractMap(response.data);
+  }
+
+  Future<Map<String, dynamic>> duplicateJob(String jobId) async {
+    final response = await _dio.post(
+      '/employers/me/jobs/$jobId/duplicate',
     );
     return _extractMap(response.data);
   }
@@ -64,6 +79,15 @@ class EmployerJobService {
     String? contactPhone,
     String? experienceLevel,
     String? benefits,
+    String? hireMode,
+    String? shiftSelectionMode,
+    int? minShiftsPerWeek,
+    bool? autoCloseWhenFull,
+    double? maxRadiusKm,
+    double? minReliabilityScore,
+    bool? requireReconfirm,
+    List<Map<String, dynamic>>? branches,
+    List<Map<String, dynamic>>? shifts,
   }) async {
     final data = <String, dynamic>{
       'title': title.trim(),
@@ -92,6 +116,7 @@ class EmployerJobService {
     if (headcount != null && headcount >= 1) {
       data['headcount'] = headcount;
     }
+
     if (latitude != null) data['latitude'] = latitude;
     if (longitude != null) data['longitude'] = longitude;
 
@@ -99,7 +124,43 @@ class EmployerJobService {
       data['deadline'] = deadline.toUtc().toIso8601String();
     }
 
-    final response = await _dio.post('/employers/me/jobs', data: data);
+    if (hireMode != null) data['hireMode'] = hireMode;
+
+    if (shiftSelectionMode != null) {
+      data['shiftSelectionMode'] = shiftSelectionMode;
+    }
+
+    if (minShiftsPerWeek != null) {
+      data['minShiftsPerWeek'] = minShiftsPerWeek;
+    }
+
+    if (autoCloseWhenFull != null) {
+      data['autoCloseWhenFull'] = autoCloseWhenFull;
+    }
+
+    if (maxRadiusKm != null) data['maxRadiusKm'] = maxRadiusKm;
+
+    if (minReliabilityScore != null) {
+      data['minReliabilityScore'] = minReliabilityScore;
+    }
+
+    if (requireReconfirm != null) {
+      data['requireReconfirm'] = requireReconfirm;
+    }
+
+    if (branches != null && branches.isNotEmpty) {
+      data['branches'] = branches;
+    }
+
+    if (shifts != null && shifts.isNotEmpty) {
+      data['shifts'] = shifts;
+    }
+
+    final response = await _dio.post(
+      '/employers/me/jobs',
+      data: data,
+    );
+
     return _extractMap(response.data);
   }
 
@@ -131,6 +192,16 @@ class EmployerJobService {
     String? contactPhone,
     String? experienceLevel,
     String? benefits,
+    int? headcount,
+    String? hireMode,
+    String? shiftSelectionMode,
+    int? minShiftsPerWeek,
+    bool? autoCloseWhenFull,
+    double? maxRadiusKm,
+    double? minReliabilityScore,
+    bool? requireReconfirm,
+    List<Map<String, dynamic>>? branches,
+    List<Map<String, dynamic>>? shifts,
   }) async {
     final data = <String, dynamic>{};
 
@@ -165,33 +236,71 @@ class EmployerJobService {
     if (flexibleSchedule != null) {
       data['flexibleSchedule'] = flexibleSchedule;
     }
-    if (payoutFrequency != null) data['payoutFrequency'] = payoutFrequency;
+
+    if (payoutFrequency != null) {
+      data['payoutFrequency'] = payoutFrequency;
+    }
+
     if (contactPerson != null) data['contactPerson'] = contactPerson;
     if (contactPhone != null) data['contactPhone'] = contactPhone;
     if (experienceLevel != null) data['experienceLevel'] = experienceLevel;
     if (benefits != null) data['benefits'] = benefits;
+    if (headcount != null) data['headcount'] = headcount;
+    if (hireMode != null) data['hireMode'] = hireMode;
+
+    if (shiftSelectionMode != null) {
+      data['shiftSelectionMode'] = shiftSelectionMode;
+    }
+
+    if (minShiftsPerWeek != null) {
+      data['minShiftsPerWeek'] = minShiftsPerWeek;
+    }
+
+    if (autoCloseWhenFull != null) {
+      data['autoCloseWhenFull'] = autoCloseWhenFull;
+    }
+
+    if (maxRadiusKm != null) data['maxRadiusKm'] = maxRadiusKm;
+
+    if (minReliabilityScore != null) {
+      data['minReliabilityScore'] = minReliabilityScore;
+    }
+
+    if (requireReconfirm != null) {
+      data['requireReconfirm'] = requireReconfirm;
+    }
+
+    if (branches != null) data['branches'] = branches;
+    if (shifts != null) data['shifts'] = shifts;
 
     final response = await _dio.patch(
       '/employers/me/jobs/$jobId',
       data: data,
     );
+
     return _extractMap(response.data);
   }
 
   // PUBLISH / CLOSE / REPUBLISH
 
   Future<Map<String, dynamic>> publishJob(String jobId) async {
-    final response = await _dio.patch('/employers/me/jobs/$jobId/publish');
+    final response = await _dio.patch(
+      '/employers/me/jobs/$jobId/publish',
+    );
     return _extractMap(response.data);
   }
 
   Future<Map<String, dynamic>> closeJob(String jobId) async {
-    final response = await _dio.patch('/employers/me/jobs/$jobId/close');
+    final response = await _dio.patch(
+      '/employers/me/jobs/$jobId/close',
+    );
     return _extractMap(response.data);
   }
 
   Future<Map<String, dynamic>> republishJob(String jobId) async {
-    final response = await _dio.patch('/employers/me/jobs/$jobId/republish');
+    final response = await _dio.patch(
+      '/employers/me/jobs/$jobId/republish',
+    );
     return _extractMap(response.data);
   }
 
@@ -230,7 +339,8 @@ class EmployerJobService {
       '/employers/me/jobs/$jobId/invite',
       data: {
         'workerId': workerId,
-        if (trimmed != null && trimmed.isNotEmpty) 'message': trimmed,
+        if (trimmed != null && trimmed.isNotEmpty)
+          'message': trimmed,
       },
     );
 
@@ -239,10 +349,13 @@ class EmployerJobService {
 
   // APPLICATIONS
 
-  Future<List<Map<String, dynamic>>> getJobApplications(String jobId) async {
+  Future<List<Map<String, dynamic>>> getJobApplications(
+      String jobId,
+      ) async {
     final response = await _dio.get(
       '/employers/me/jobs/$jobId/applications',
     );
+
     return _extractList(response.data);
   }
 
@@ -254,19 +367,26 @@ class EmployerJobService {
       '/employers/me/applications/$applicationId/status',
       data: {'status': status},
     );
+
     return _extractMap(response.data);
   }
 
   String resolveFileUrl(String fileUrl) {
-    if (fileUrl.startsWith('http://') || fileUrl.startsWith('https://')) {
+    if (fileUrl.startsWith('http://') ||
+        fileUrl.startsWith('https://')) {
       return fileUrl;
     }
 
     var baseUrl = _dio.options.baseUrl;
-    baseUrl = baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '');
 
-    final cleanPath =
-    fileUrl.startsWith('/') ? fileUrl.substring(1) : fileUrl;
+    baseUrl = baseUrl.replaceFirst(
+      RegExp(r'/api/v1/?$'),
+      '',
+    );
+
+    final cleanPath = fileUrl.startsWith('/')
+        ? fileUrl.substring(1)
+        : fileUrl;
 
     return '$baseUrl/$cleanPath';
   }
@@ -288,7 +408,12 @@ class EmployerJobService {
     }
 
     if (data is Map) {
-      for (final key in const ['items', 'data', 'jobs', 'results']) {
+      for (final key in const [
+        'items',
+        'data',
+        'jobs',
+        'results',
+      ]) {
         final value = data[key];
 
         if (value is List) {
@@ -296,8 +421,13 @@ class EmployerJobService {
         }
 
         if (value is Map) {
-          for (final nestedKey in const ['items', 'jobs', 'results']) {
+          for (final nestedKey in const [
+            'items',
+            'jobs',
+            'results',
+          ]) {
             final nested = value[nestedKey];
+
             if (nested is List) {
               return convertList(nested);
             }

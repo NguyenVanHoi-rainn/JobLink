@@ -10,6 +10,8 @@ import { JobListPage } from '../pages/jobs/JobListPage';
 import { NotFoundPage } from '../pages/not-found/NotFoundPage';
 import { TaxonomyPage } from '../pages/taxonomy/TaxonomyPage';
 import { ReviewListPage } from '../pages/reviews/ReviewListPage';
+import { SystemSettingsPage } from '../pages/setting/SystemSettingsPage';
+import { ReportListPage } from '../pages/report/ReportListPage';
 
 export const AppRoutes: React.FC = () => {
   return (
@@ -26,6 +28,8 @@ export const AppRoutes: React.FC = () => {
           <Route path="/users" element={<UserListPage />} />
           <Route path="/jobs" element={<JobListPage />} />
           <Route path="/taxonomy" element={<TaxonomyPage />} />
+          <Route path="/reports" element={<ReportListPage />} />
+          <Route path="/settings" element={<SystemSettingsPage />} />
         </Route>
       </Route>
 

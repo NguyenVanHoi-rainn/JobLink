@@ -12,6 +12,35 @@ import { UpdateEmployerProfileDto } from './dto/update-employer-profile.dto.js';
 
 import { JobSortDto, SearchJobsDto } from './dto/search-jobs.dto.js';
 
+type HighVolumeJobBranchInput = {
+  branchName: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  headcount?: number;
+};
+
+type HighVolumeJobShiftInput = {
+  label: string;
+  dayOfWeek?: string | null;
+  shiftDate?: string | null;
+  startMinute: number;
+  endMinute: number;
+  headcount?: number;
+};
+
+type HighVolumeJobExtension = {
+  hireMode?: 'MANUAL' | 'INSTANT_BOOK';
+  shiftSelectionMode?: 'FLEXIBLE_SHIFT' | 'FIXED_PACKAGE';
+  minShiftsPerWeek?: number;
+  autoCloseWhenFull?: boolean;
+  maxRadiusKm?: number | null;
+  minReliabilityScore?: number;
+  requireReconfirm?: boolean;
+  branches?: HighVolumeJobBranchInput[];
+  shifts?: HighVolumeJobShiftInput[];
+};
+
 @Injectable()
 export class JobsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -65,6 +94,13 @@ export class JobsService {
     const trimmed = value.trim();
 
     return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private timeStringToMinutes(value: string): number {
+    const [hStr, mStr] = value.split(':');
+    const h = Number(hStr ?? 0);
+    const m = Number(mStr ?? 0);
+    return h * 60 + m;
   }
 
   private detectUnsafeJobContent(
@@ -378,6 +414,7 @@ export class JobsService {
     tx: any,
     skillIds: string[] = [],
     customSkills: string[] = [],
+    categoryId?: string,
   ): Promise<string[]> {
     const finalIds = new Set<string>(skillIds);
 
@@ -393,7 +430,11 @@ export class JobsService {
         finalIds.add(existing.id);
       } else {
         const created = await tx.skill.create({
-          data: { name: cleanName, status: true },
+          data: {
+            name: cleanName,
+            categoryId: categoryId ?? null,
+            status: true,
+          },
         });
         finalIds.add(created.id);
       }
@@ -505,12 +546,26 @@ export class JobsService {
     }
   }
 
+  private getDayLabelVi(day: string): string {
+    const map: Record<string, string> = {
+      MONDAY: 'Thứ 2',
+      TUESDAY: 'Thứ 3',
+      WEDNESDAY: 'Thứ 4',
+      THURSDAY: 'Thứ 5',
+      FRIDAY: 'Thứ 6',
+      SATURDAY: 'Thứ 7',
+      SUNDAY: 'Chủ nhật',
+    };
+    return map[day] ?? day;
+  }
+
   // =====================================================
   // CREATE JOB
   // =====================================================
 
   async createJob(userId: string, dto: CreateJobDto) {
     const employer = await this.getEmployer(userId);
+    const ext = dto as CreateJobDto & HighVolumeJobExtension;
 
     await this.validateCategory(dto.categoryId);
 
@@ -530,6 +585,8 @@ export class JobsService {
         'Hạn ứng tuyển phải lớn hơn thời điểm hiện tại',
       );
     }
+
+    const totalHeadcount = dto.headcount ?? 1;
 
     return this.prisma.$transaction(async (tx) => {
       const job = await tx.job.create({
@@ -555,28 +612,95 @@ export class JobsService {
           endTime: this.timeStringToDate(dto.endTime),
           workDays: dto.workDays,
 
-          // CV
+          // CV (Mặc định false cho mô hình No-CV Part-time)
           cvRequired: dto.cvRequired ?? false,
 
           // DEADLINE
           deadline: dto.deadline ? new Date(dto.deadline) : null,
 
-          workType: dto.workType ?? null,
+          workType: dto.workType ?? 'PART_TIME',
           flexibleSchedule: dto.flexibleSchedule ?? false,
-          payoutFrequency: dto.payoutFrequency ?? null,
-          contactPerson: dto.contactPerson ?? null,
-          contactPhone: dto.contactPhone ?? null,
-          experienceLevel: dto.experienceLevel ?? null,
+          payoutFrequency: dto.payoutFrequency ?? 'AFTER_SHIFT',
+          contactPerson: dto.contactPerson ?? employer.contactName ?? null,
+          contactPhone: dto.contactPhone ?? employer.phone ?? null,
+          experienceLevel: dto.experienceLevel ?? 'NO_EXPERIENCE',
           benefits: dto.benefits ?? null,
-          headcount: dto.headcount ?? 1,
+          headcount: totalHeadcount,
+          acceptedCount: 0,
+
+          // HIGH-VOLUME PART-TIME CONFIG
+          hireMode: ext.hireMode ?? 'MANUAL',
+          shiftSelectionMode: ext.shiftSelectionMode ?? 'FLEXIBLE_SHIFT',
+          minShiftsPerWeek: Math.max(1, ext.minShiftsPerWeek ?? 1),
+          autoCloseWhenFull: ext.autoCloseWhenFull ?? true,
+          maxRadiusKm: ext.maxRadiusKm ?? null,
+          minReliabilityScore: ext.minReliabilityScore ?? 70,
+          requireReconfirm: ext.requireReconfirm ?? true,
+
           status: 'DRAFT',
         },
       });
+
+      // 1. Tạo danh sách chi nhánh (JobBranch)
+      if (ext.branches && ext.branches.length > 0) {
+        await tx.jobBranch.createMany({
+          data: ext.branches.map((b) => ({
+            jobId: job.id,
+            branchName: b.branchName.trim(),
+            address: b.address.trim(),
+            latitude: b.latitude,
+            longitude: b.longitude,
+            headcount: b.headcount ?? totalHeadcount,
+          })),
+        });
+      } else if (dto.latitude !== undefined && dto.longitude !== undefined) {
+        await tx.jobBranch.create({
+          data: {
+            jobId: job.id,
+            branchName: employer.companyName || 'Cơ sở chính',
+            address: dto.location.trim(),
+            latitude: dto.latitude,
+            longitude: dto.longitude,
+            headcount: totalHeadcount,
+          },
+        });
+      }
+
+      // 2. Tạo danh sách ca làm việc (JobShift)
+      if (ext.shifts && ext.shifts.length > 0) {
+        await tx.jobShift.createMany({
+          data: ext.shifts.map((s) => ({
+            jobId: job.id,
+            label: s.label.trim(),
+            dayOfWeek: (s.dayOfWeek as any) ?? null,
+            shiftDate: s.shiftDate ? new Date(s.shiftDate) : null,
+            startMinute: s.startMinute,
+            endMinute: s.endMinute,
+            headcount: s.headcount ?? totalHeadcount,
+          })),
+        });
+      } else {
+        const startMin = this.timeStringToMinutes(dto.startTime);
+        let endMin = this.timeStringToMinutes(dto.endTime);
+        if (endMin <= startMin) endMin += 24 * 60;
+
+        await tx.jobShift.createMany({
+          data: dto.workDays.map((day) => ({
+            jobId: job.id,
+            label: `${this.getDayLabelVi(day)} (${dto.startTime} - ${dto.endTime})`,
+            dayOfWeek: day,
+            startMinute: startMin,
+            endMinute: endMin,
+            headcount: totalHeadcount,
+          })),
+        });
+      }
 
       const allSkillIds = await this.resolveSkillIds(
         tx,
         skillIds,
         dto.customSkills ?? [],
+        dto.categoryId,
       );
 
       if (allSkillIds.length > 0) {
@@ -594,6 +718,8 @@ export class JobsService {
         },
         include: {
           category: true,
+          branches: true,
+          shifts: true,
           jobSkills: {
             include: {
               skill: true,
@@ -617,6 +743,8 @@ export class JobsService {
       },
       include: {
         category: true,
+        branches: true,
+        shifts: true,
         jobSkills: {
           include: {
             skill: true,
@@ -648,6 +776,8 @@ export class JobsService {
       },
       include: {
         category: true,
+        branches: true,
+        shifts: true,
         jobSkills: {
           include: {
             skill: true,
@@ -674,6 +804,7 @@ export class JobsService {
 
   async updateJob(userId: string, jobId: string, dto: UpdateJobDto) {
     const employer = await this.getEmployer(userId);
+    const ext = dto as UpdateJobDto & HighVolumeJobExtension;
 
     const job = await this.prisma.job.findFirst({
       where: {
@@ -772,7 +903,7 @@ export class JobsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.job.update({
+      const updatedJob = await tx.job.update({
         where: {
           id: jobId,
         },
@@ -858,14 +989,70 @@ export class JobsService {
           }),
           ...(dto.benefits !== undefined && { benefits: dto.benefits }),
           ...(dto.headcount !== undefined && { headcount: dto.headcount }),
+
+          ...(ext.hireMode !== undefined && { hireMode: ext.hireMode }),
+          ...(ext.shiftSelectionMode !== undefined && {
+            shiftSelectionMode: ext.shiftSelectionMode,
+          }),
+          ...(ext.minShiftsPerWeek !== undefined && {
+            minShiftsPerWeek: Math.max(1, ext.minShiftsPerWeek),
+          }),
+          ...(ext.autoCloseWhenFull !== undefined && {
+            autoCloseWhenFull: ext.autoCloseWhenFull,
+          }),
+          ...(ext.maxRadiusKm !== undefined && {
+            maxRadiusKm: ext.maxRadiusKm,
+          }),
+          ...(ext.minReliabilityScore !== undefined && {
+            minReliabilityScore: ext.minReliabilityScore,
+          }),
+          ...(ext.requireReconfirm !== undefined && {
+            requireReconfirm: ext.requireReconfirm,
+          }),
         },
       });
+
+      // Cập nhật danh sách chi nhánh nếu truyền mới
+      if (ext.branches !== undefined) {
+        await tx.jobBranch.deleteMany({ where: { jobId } });
+        if (ext.branches.length > 0) {
+          await tx.jobBranch.createMany({
+            data: ext.branches.map((b) => ({
+              jobId,
+              branchName: b.branchName.trim(),
+              address: b.address.trim(),
+              latitude: b.latitude,
+              longitude: b.longitude,
+              headcount: b.headcount ?? updatedJob.headcount,
+            })),
+          });
+        }
+      }
+
+      // Cập nhật danh sách ca làm việc nếu truyền mới
+      if (ext.shifts !== undefined) {
+        await tx.jobShift.deleteMany({ where: { jobId } });
+        if (ext.shifts.length > 0) {
+          await tx.jobShift.createMany({
+            data: ext.shifts.map((s) => ({
+              jobId,
+              label: s.label.trim(),
+              dayOfWeek: (s.dayOfWeek as any) ?? null,
+              shiftDate: s.shiftDate ? new Date(s.shiftDate) : null,
+              startMinute: s.startMinute,
+              endMinute: s.endMinute,
+              headcount: s.headcount ?? updatedJob.headcount,
+            })),
+          });
+        }
+      }
 
       if (dto.skillIds !== undefined || dto.customSkills !== undefined) {
         const allSkillIds = await this.resolveSkillIds(
           tx,
           dto.skillIds ?? [],
           dto.customSkills ?? [],
+          dto.categoryId ?? job.categoryId,
         );
 
         await tx.jobSkill.deleteMany({
@@ -890,6 +1077,8 @@ export class JobsService {
         },
         include: {
           category: true,
+          branches: true,
+          shifts: true,
           jobSkills: {
             include: {
               skill: true,
@@ -933,8 +1122,10 @@ export class JobsService {
       throw new NotFoundException('Không tìm thấy tin tuyển dụng');
     }
 
-    if (job.status !== 'PUBLISHED') {
-      throw new BadRequestException('Chỉ tin đang PUBLISHED mới có thể đóng');
+    if (job.status !== 'PUBLISHED' && job.status !== 'FULL') {
+      throw new BadRequestException(
+        'Chỉ tin đang PUBLISHED hoặc FULL mới có thể đóng',
+      );
     }
 
     return this.prisma.job.update({
@@ -1037,7 +1228,7 @@ export class JobsService {
         const activeJobCount = await tx.job.count({
           where: {
             employerId: employer.id,
-            status: 'PUBLISHED',
+            status: { in: ['PUBLISHED', 'FULL'] },
           },
         });
 
@@ -1069,6 +1260,11 @@ export class JobsService {
       where: {
         status: true,
       },
+      include: {
+        _count: {
+          select: { skills: true },
+        },
+      },
       orderBy: {
         name: 'asc',
       },
@@ -1076,13 +1272,23 @@ export class JobsService {
   }
 
   // =====================================================
-  // ACTIVE SKILLS
+  // ACTIVE SKILLS (Hỗ trợ lọc theo ngành + kỹ năng mềm dùng chung)
   // =====================================================
 
-  async getActiveSkills() {
+  async getActiveSkills(categoryId?: string) {
     return this.prisma.skill.findMany({
       where: {
         status: true,
+        ...(categoryId
+          ? {
+              OR: [{ categoryId }, { categoryId: null }],
+            }
+          : {}),
+      },
+      include: {
+        category: {
+          select: { id: true, name: true },
+        },
       },
       orderBy: {
         name: 'asc',
@@ -1174,6 +1380,16 @@ export class JobsService {
             },
           },
           {
+            branches: {
+              some: {
+                OR: [
+                  { branchName: { contains: keyword, mode: 'insensitive' } },
+                  { address: { contains: keyword, mode: 'insensitive' } },
+                ],
+              },
+            },
+          },
+          {
             category: {
               name: {
                 contains: keyword,
@@ -1189,10 +1405,24 @@ export class JobsService {
 
     if (locationText && locationText.length > 0) {
       andConditions.push({
-        location: {
-          contains: locationText,
-          mode: 'insensitive',
-        },
+        OR: [
+          {
+            location: {
+              contains: locationText,
+              mode: 'insensitive',
+            },
+          },
+          {
+            branches: {
+              some: {
+                address: {
+                  contains: locationText,
+                  mode: 'insensitive',
+                },
+              },
+            },
+          },
+        ],
       });
     }
 
@@ -1230,7 +1460,7 @@ export class JobsService {
 
     const jobs = await this.prisma.job.findMany({
       where: {
-        status: 'PUBLISHED',
+        status: { in: ['PUBLISHED', 'FULL'] },
 
         ...(dto.categoryId
           ? {
@@ -1274,6 +1504,8 @@ export class JobsService {
 
       include: {
         category: true,
+        branches: true,
+        shifts: true,
         employer: {
           select: {
             id: true,
@@ -1309,21 +1541,34 @@ export class JobsService {
     let result = jobs.map((job) => {
       let distanceKm: number | null = null;
 
-      if (
-        latitude !== undefined &&
-        longitude !== undefined &&
-        job.latitude !== null &&
-        job.longitude !== null
-      ) {
-        distanceKm = this.calculateDistanceKm(
-          latitude,
-          longitude,
-          Number(job.latitude),
-          Number(job.longitude),
-        );
-
-        distanceKm = Math.round(distanceKm * 10) / 10;
+      if (latitude !== undefined && longitude !== undefined) {
+        if (job.branches.length > 0) {
+          const branchDistances = job.branches.map((b) =>
+            this.calculateDistanceKm(
+              latitude,
+              longitude,
+              Number(b.latitude),
+              Number(b.longitude),
+            ),
+          );
+          distanceKm = Math.min(...branchDistances);
+          distanceKm = Math.round(distanceKm * 10) / 10;
+        } else if (job.latitude !== null && job.longitude !== null) {
+          distanceKm = this.calculateDistanceKm(
+            latitude,
+            longitude,
+            Number(job.latitude),
+            Number(job.longitude),
+          );
+          distanceKm = Math.round(distanceKm * 10) / 10;
+        }
       }
+
+      const remainingSlots = Math.max(0, job.headcount - job.acceptedCount);
+      const outOfJobRadius =
+        job.maxRadiusKm != null &&
+        distanceKm != null &&
+        distanceKm > Number(job.maxRadiusKm);
 
       return {
         ...job,
@@ -1332,6 +1577,8 @@ export class JobsService {
           ...this.getPublicEmployerTrustInfo(job.employer),
         },
         distanceKm,
+        remainingSlots,
+        outOfJobRadius,
       };
     });
 
@@ -1417,7 +1664,7 @@ export class JobsService {
     const job = await this.prisma.job.findFirst({
       where: {
         id: jobId,
-        status: 'PUBLISHED',
+        status: { in: ['PUBLISHED', 'FULL'] },
         OR: [
           {
             deadline: null,
@@ -1431,6 +1678,8 @@ export class JobsService {
       },
       include: {
         category: true,
+        branches: true,
+        shifts: true,
         employer: {
           select: {
             id: true,
@@ -1461,6 +1710,7 @@ export class JobsService {
 
     return {
       ...job,
+      remainingSlots: Math.max(0, job.headcount - job.acceptedCount),
       employer: {
         ...job.employer,
         ...this.getPublicEmployerTrustInfo(job.employer),
@@ -1480,12 +1730,18 @@ export class JobsService {
   ) {
     const cleanReason = reason?.trim();
     if (!cleanReason) {
-      throw new BadRequestException('Vui lòng chọn lý do báo cáo tin tuyển dụng');
+      throw new BadRequestException(
+        'Vui lòng chọn lý do báo cáo tin tuyển dụng',
+      );
     }
 
     const job = await this.prisma.job.findUnique({
       where: { id: jobId },
-      select: { id: true, status: true, employer: { select: { userId: true } } },
+      select: {
+        id: true,
+        status: true,
+        employer: { select: { userId: true } },
+      },
     });
 
     if (!job) {
@@ -1493,7 +1749,9 @@ export class JobsService {
     }
 
     if (job.employer.userId === userId) {
-      throw new BadRequestException('Bạn không thể tự báo cáo tin của chính mình');
+      throw new BadRequestException(
+        'Bạn không thể tự báo cáo tin của chính mình',
+      );
     }
 
     const existingReport = await this.prisma.report.findFirst({
@@ -1506,7 +1764,9 @@ export class JobsService {
     });
 
     if (existingReport) {
-      throw new BadRequestException('Bạn đã gửi báo cáo cho tin tuyển dụng này trước đó');
+      throw new BadRequestException(
+        'Bạn đã gửi báo cáo cho tin tuyển dụng này trước đó',
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -1593,7 +1853,8 @@ export class JobsService {
       const matchedCategory =
         categories.find(
           (c) =>
-            c.name.toLowerCase() === parsed.suggestedCategoryName?.toLowerCase(),
+            c.name.toLowerCase() ===
+            parsed.suggestedCategoryName?.toLowerCase(),
         ) ??
         categories[0] ??
         null;
@@ -1641,7 +1902,7 @@ export class JobsService {
           'SATURDAY',
         ],
         workType: 'PART_TIME',
-        payoutFrequency: 'WEEKLY',
+        payoutFrequency: 'AFTER_SHIFT',
         experienceLevel: 'NO_EXPERIENCE',
         benefits: null,
         categoryId: categories[0]?.id ?? null,
@@ -1669,11 +1930,13 @@ export class JobsService {
 
     const sourceJob = await this.prisma.job.findFirst({
       where: { id: jobId, employerId: employer.id },
-      include: { jobSkills: true },
+      include: { jobSkills: true, branches: true, shifts: true },
     });
 
     if (!sourceJob) {
-      throw new NotFoundException('Không tìm thấy tin tuyển dụng gốc để nhân bản');
+      throw new NotFoundException(
+        'Không tìm thấy tin tuyển dụng gốc để nhân bản',
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -1702,9 +1965,46 @@ export class JobsService {
           experienceLevel: sourceJob.experienceLevel,
           benefits: sourceJob.benefits,
           headcount: sourceJob.headcount ?? 1,
+          acceptedCount: 0,
+          hireMode: sourceJob.hireMode,
+          shiftSelectionMode: sourceJob.shiftSelectionMode,
+          minShiftsPerWeek: sourceJob.minShiftsPerWeek,
+          autoCloseWhenFull: sourceJob.autoCloseWhenFull,
+          maxRadiusKm: sourceJob.maxRadiusKm,
+          minReliabilityScore: sourceJob.minReliabilityScore,
+          requireReconfirm: sourceJob.requireReconfirm,
           status: 'DRAFT',
         },
       });
+
+      if (sourceJob.branches.length > 0) {
+        await tx.jobBranch.createMany({
+          data: sourceJob.branches.map((b) => ({
+            jobId: cloned.id,
+            branchName: b.branchName,
+            address: b.address,
+            latitude: b.latitude,
+            longitude: b.longitude,
+            headcount: b.headcount,
+            acceptedCount: 0,
+          })),
+        });
+      }
+
+      if (sourceJob.shifts.length > 0) {
+        await tx.jobShift.createMany({
+          data: sourceJob.shifts.map((s) => ({
+            jobId: cloned.id,
+            label: s.label,
+            dayOfWeek: s.dayOfWeek,
+            shiftDate: s.shiftDate,
+            startMinute: s.startMinute,
+            endMinute: s.endMinute,
+            headcount: s.headcount,
+            acceptedCount: 0,
+          })),
+        });
+      }
 
       if (sourceJob.jobSkills.length > 0) {
         await tx.jobSkill.createMany({
@@ -1719,6 +2019,8 @@ export class JobsService {
         where: { id: cloned.id },
         include: {
           category: true,
+          branches: true,
+          shifts: true,
           jobSkills: { include: { skill: true } },
         },
       });

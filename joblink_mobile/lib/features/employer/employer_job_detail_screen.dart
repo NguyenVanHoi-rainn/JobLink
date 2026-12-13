@@ -1,12 +1,11 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../services/cv_assistant_service.dart';
 import '../../services/employer_job_service.dart';
 import '../../widgets/app_avatar.dart';
-
 import 'employer_edit_job_screen.dart';
 import 'employer_job_applications_screen.dart';
-import '../../services/cv_assistant_service.dart';
 
 class EmployerJobDetailScreen extends StatefulWidget {
   const EmployerJobDetailScreen({
@@ -285,6 +284,31 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
     final applicantCount =
         int.tryParse(count?['applications']?.toString() ?? '0') ?? 0;
 
+    final headcount =
+    (int.tryParse(job['headcount']?.toString() ?? '') ?? 1).clamp(1, 9999);
+    final acceptedCount = int.tryParse(
+      (job['acceptedCount'] ?? count?['accepted'])?.toString() ?? '',
+    ) ??
+        0;
+    final waitlistCount = int.tryParse(
+      (job['waitlistCount'] ?? count?['waitlist'])?.toString() ?? '',
+    ) ??
+        0;
+
+    final isInstantBook = job['hireMode']?.toString() == 'INSTANT_BOOK' ||
+        job['isInstantBook'] == true;
+    final maxRadiusKm = double.tryParse(job['maxRadiusKm']?.toString() ?? '');
+    final minReliability =
+    num.tryParse(job['minReliabilityScore']?.toString() ?? '')?.round();
+    final autoCloseWhenFull = job['autoCloseWhenFull'] == true;
+    final requireReconfirm = job['requireReconfirm'] == true;
+
+    final shifts = _extractMapList(job['shifts']);
+    final branches = _extractMapList(job['branches']);
+    final shiftSelectionMode = job['shiftSelectionMode']?.toString();
+    final minShiftsPerWeek =
+    int.tryParse(job['minShiftsPerWeek']?.toString() ?? '');
+
     final jobSkills = job['jobSkills'];
     final skills = <String>[];
 
@@ -306,7 +330,19 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
     final createdAt = _formatDateTime(job['createdAt']);
     final updatedAt = _formatDateTime(job['updatedAt']);
     final description = job['description']?.toString().trim() ?? '';
+    final requirements = job['requirements']?.toString().trim() ?? '';
     final statusData = _statusData(status);
+
+    final hireModeParts = <String>[
+      isInstantBook
+          ? 'Chốt suất tự động (Instant Book)'
+          : 'Xét duyệt hồ sơ thủ công',
+      if (maxRadiusKm != null) 'Bán kính ≤ ${maxRadiusKm.toStringAsFixed(0)} km',
+      if (isInstantBook && minReliability != null)
+        'Uy tín tối thiểu $minReliability điểm',
+      if (autoCloseWhenFull) 'Tự đóng tin khi đủ người',
+      if (requireReconfirm) 'Nhắc xác nhận trước ca',
+    ];
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -376,6 +412,85 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
                     ),
                   ],
                 ),
+                if (isInstantBook || headcount > 1 || waitlistCount > 0) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (isInstantBook)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8.5,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFFA7F3D0),
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.bolt_rounded,
+                                size: 13.5,
+                                color: Color(0xFF16A34A),
+                              ),
+                              SizedBox(width: 3),
+                              Text(
+                                'Instant Book',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF15803D),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8.5,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'Đã nhận $acceptedCount/$headcount suất',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF1D4ED8),
+                          ),
+                        ),
+                      ),
+                      if (waitlistCount > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8.5,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFAF5FF),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            'Hàng chờ: $waitlistCount',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF7E22CE),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Divider(height: 1, color: Color(0xFFF1F5F9)),
@@ -425,7 +540,9 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
                   icon: Icons.groups_rounded,
                   accent: const Color(0xFF1E3A5F),
                   title: 'Ứng viên ($applicantCount)',
-                  subtitle: 'Xem hồ sơ đã nộp',
+                  subtitle: waitlistCount > 0
+                      ? 'Có $waitlistCount người hàng chờ'
+                      : 'Xem hồ sơ đã nộp',
                   onTap: _openApplications,
                 ),
               ),
@@ -451,6 +568,16 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
           _section(
             title: 'Chi tiết công việc',
             children: [
+              _infoRow(
+                Icons.bolt_outlined,
+                'Chế độ tuyển & GPS',
+                hireModeParts.join(' · '),
+              ),
+              _infoRow(
+                Icons.people_outline_rounded,
+                'Chỉ tiêu tuyển dụng',
+                '$headcount người (Đã nhận $acceptedCount)',
+              ),
               if (shiftSummary.isNotEmpty)
                 _infoRow(
                   Icons.schedule_rounded,
@@ -485,7 +612,192 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
             ],
           ),
 
-          // 4. DESCRIPTION SECTION
+          // 4. MULTI-SHIFT SECTION
+          if (shifts.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _section(
+              title: 'Khung ca làm việc (${shifts.length} ca)',
+              children: [
+                if (shiftSelectionMode != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      shiftSelectionMode == 'FIXED_PACKAGE'
+                          ? 'Ứng viên nhận trọn gói tất cả ca bên dưới'
+                          : 'Ứng viên tự chọn ca (tối thiểu ${minShiftsPerWeek ?? 1} ca/tuần)',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1D4ED8),
+                      ),
+                    ),
+                  ),
+                ],
+                ...shifts.asMap().entries.map((entry) {
+                  final isLast = entry.key == shifts.length - 1;
+                  final s = entry.value;
+                  final label = s['label']?.toString() ?? 'Ca làm';
+                  final start = _formatRawTime(s['startTime']);
+                  final end = _formatRawTime(s['endTime']);
+                  final daysText = _formatWorkDaysCompact(
+                    s['workDays'] ?? s['days'],
+                  );
+                  final hc = int.tryParse(s['headcount']?.toString() ?? '') ?? 1;
+
+                  return Container(
+                    margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                label,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                [
+                                  if (start.isNotEmpty && end.isNotEmpty)
+                                    '$start - $end',
+                                  if (daysText.isNotEmpty) daysText,
+                                ].join(' · '),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Text(
+                            '$hc người',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ],
+
+          // 5. MULTI-BRANCH SECTION
+          if (branches.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _section(
+              title: 'Cơ sở / Chi nhánh (${branches.length})',
+              children: branches.asMap().entries.map((entry) {
+                final isLast = entry.key == branches.length - 1;
+                final b = entry.value;
+                final name = b['branchName']?.toString() ?? 'Chi nhánh';
+                final addr = b['address']?.toString() ?? '';
+                final hc = int.tryParse(b['headcount']?.toString() ?? '') ?? 1;
+
+                return Container(
+                  margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.storefront_rounded,
+                        size: 18,
+                        color: _primary,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            if (addr.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                addr,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Text(
+                          '$hc suất',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+
+          // 6. DESCRIPTION SECTION
           if (description.isNotEmpty) ...[
             const SizedBox(height: 12),
             _section(
@@ -503,7 +815,25 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
             ),
           ],
 
-          // 5. REQUIRED SKILLS SECTION
+          // 7. REQUIREMENTS SECTION
+          if (requirements.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _section(
+              title: 'Yêu cầu ứng tuyển',
+              children: [
+                Text(
+                  requirements,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: Color(0xFF334155),
+                    height: 1.55,
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          // 8. REQUIRED SKILLS SECTION
           if (skills.isNotEmpty) ...[
             const SizedBox(height: 12),
             _section(
@@ -542,7 +872,7 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
 
           const SizedBox(height: 18),
 
-          // 6. PRIMARY STATUS ACTION BUTTON
+          // 9. PRIMARY STATUS ACTION BUTTON
           if (status == 'DRAFT' || status == 'PUBLISHED' || status == 'CLOSED')
             SizedBox(
               height: 48,
@@ -682,6 +1012,14 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
     return null;
   }
 
+  List<Map<String, dynamic>> _extractMapList(dynamic value) {
+    if (value is! List) return const [];
+    return value
+        .whereType()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
   String? _formatDateTime(dynamic value) {
     if (value == null) return null;
 
@@ -759,21 +1097,20 @@ class _EmployerJobDetailScreenState extends State<EmployerJobDetailScreen> {
     return parts.join(', ');
   }
 
+  String _formatRawTime(dynamic val) {
+    if (val == null) return '';
+    final m = RegExp(r'T?(\d{1,2}:\d{2})').firstMatch(val.toString());
+    return m != null ? m.group(1)! : '';
+  }
+
   String _buildShiftSummary(Map<String, dynamic> job) {
     if (job['flexibleSchedule'] == true) {
       return 'Lịch làm việc linh hoạt';
     }
 
     final days = _formatWorkDaysCompact(job['workDays']);
-
-    String fmtTime(dynamic val) {
-      if (val == null) return '';
-      final m = RegExp(r'T?(\d{1,2}:\d{2})').firstMatch(val.toString());
-      return m != null ? m.group(1)! : '';
-    }
-
-    final start = fmtTime(job['startTime']);
-    final end = fmtTime(job['endTime']);
+    final start = _formatRawTime(job['startTime']);
+    final end = _formatRawTime(job['endTime']);
     final hasTime = start.isNotEmpty && end.isNotEmpty;
 
     if (days.isNotEmpty && hasTime) {
@@ -977,8 +1314,7 @@ class _NearbyTalentsSheetState extends State<_NearbyTalentsSheet> {
           return false;
         }
         return worker['isAvailableNow'] == true;
-      })
-          .toList()
+      }).toList()
           : <Map<String, dynamic>>[];
 
     setState(() {
@@ -1088,33 +1424,38 @@ class _NearbyTalentsSheetState extends State<_NearbyTalentsSheet> {
       'Chào $fullName, bên mình đang tuyển "${widget.jobTitle}" rất phù hợp với hồ sơ của bạn. Mời bạn tham gia nhé!',
     );
 
-    final message = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Mời $fullName nhận việc'),
-        content: TextField(
-          controller: msgController,
-          maxLines: 3,
-          maxLength: 300,
-          decoration: const InputDecoration(
-            labelText: 'Lời nhắn gửi ứng viên',
-            border: OutlineInputBorder(),
+    String? message;
+    try {
+      message = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Mời $fullName nhận việc'),
+          content: TextField(
+            controller: msgController,
+            maxLines: 3,
+            maxLength: 300,
+            decoration: const InputDecoration(
+              labelText: 'Lời nhắn gửi ứng viên',
+              border: OutlineInputBorder(),
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Hủy'),
+            ),
+            FilledButton.icon(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, msgController.text),
+              icon: const Icon(Icons.send_rounded, size: 17),
+              label: const Text('Gửi lời mời'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Hủy'),
-          ),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(dialogContext, msgController.text),
-            icon: const Icon(Icons.send_rounded, size: 17),
-            label: const Text('Gửi lời mời'),
-          ),
-        ],
-      ),
-    );
-    msgController.dispose();
+      );
+    } finally {
+      msgController.dispose();
+    }
 
     if (message == null || !mounted) return;
 
@@ -1303,8 +1644,10 @@ class _TalentCard extends StatelessWidget {
     final fullName = worker['fullName']?.toString() ?? 'Ứng viên';
     final avatarUrl = worker['avatarUrl']?.toString();
     final bio = worker['bio']?.toString().trim() ?? '';
-    final distanceKm = (worker['distanceKm'] as num?)?.toDouble();
-    final reliability = (worker['reliabilityScore'] as num?)?.round() ?? 100;
+    final distanceKm = double.tryParse(worker['distanceKm']?.toString() ?? '');
+    final reliability =
+        num.tryParse(worker['reliabilityScore']?.toString() ?? '')?.round() ??
+            100;
     final scheduleMatched = worker['scheduleMatched'] == true;
     final isAvailableNow = worker['isAvailableNow'] == true;
 
@@ -1517,9 +1860,12 @@ class _WorkerProfileSheet extends StatelessWidget {
     final bio = worker['bio']?.toString().trim() ?? '';
     final address = worker['address']?.toString().trim() ?? '';
     final experience = worker['experience']?.toString().trim() ?? '';
-    final distanceKm = (worker['distanceKm'] as num?)?.toDouble();
-    final reliability = (worker['reliabilityScore'] as num?)?.round() ?? 100;
-    final completedJobs = (worker['completedJobsCount'] as num?)?.toInt();
+    final distanceKm = double.tryParse(worker['distanceKm']?.toString() ?? '');
+    final reliability =
+        num.tryParse(worker['reliabilityScore']?.toString() ?? '')?.round() ??
+            100;
+    final completedJobs =
+    num.tryParse(worker['completedJobsCount']?.toString() ?? '')?.toInt();
     final scheduleMatched = worker['scheduleMatched'] == true;
     final isAvailableNow = worker['isAvailableNow'] == true;
 

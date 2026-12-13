@@ -1,9 +1,13 @@
 import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
-  MaxLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class ApplyJobDto {
   @IsOptional()
@@ -12,6 +16,28 @@ export class ApplyJobDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(1000)
   note?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  selectedShiftIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(3)
+  @IsUUID('4', { each: true })
+  selectedBranchIds?: string[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  currentLat?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  currentLng?: number;
 }

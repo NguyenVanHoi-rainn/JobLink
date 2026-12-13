@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/api_constants.dart';
+import '../../models/application.dart';
 import '../../models/job.dart';
 import '../../services/application_service.dart';
 import '../../services/chat_service.dart';
@@ -35,7 +36,10 @@ class _WorkerApplicationDetailScreenState
   bool _loading = true;
   bool _withdrawing = false;
   bool _openingChat = false;
+  String? _activeFieldAction;
   String? _error;
+
+  bool get _submittingAction => _activeFieldAction != null;
 
   @override
   void initState() {
@@ -55,6 +59,11 @@ class _WorkerApplicationDetailScreenState
       setState(() {
         _application = data;
       });
+    } on DioException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = _extractDioError(e, 'Không thể tải chi tiết đơn ứng tuyển');
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -65,29 +74,66 @@ class _WorkerApplicationDetailScreenState
     }
   }
 
-  Future<void> _withdraw() async {
+  Future<void> _handleReconfirm() async {
+    if (_submittingAction) return;
+    setState(() => _activeFieldAction = 'reconfirm');
+    try {
+      await _service.reconfirmApplication(widget.applicationId);
+      if (!mounted) return;
+      _showMessage('Đã xác nhận đi làm thành công!');
+      await _load();
+    } on DioException catch (e) {
+      _showMessage(_extractDioError(e, 'Không thể xác nhận đi làm'));
+    } catch (_) {
+      _showMessage('Không thể xác nhận đi làm');
+    } finally {
+      if (mounted) setState(() => _activeFieldAction = null);
+    }
+  }
+
+  Future<void> _handleClaimWaitlist() async {
+    if (_submittingAction) return;
+    setState(() => _activeFieldAction = 'waitlist');
+    try {
+      await _service.claimWaitlistOffer(widget.applicationId);
+      if (!mounted) return;
+      _showMessage('Chúc mừng! Bạn đã chốt suất dự bị thành công.');
+      await _load();
+    } on DioException catch (e) {
+      _showMessage(_extractDioError(e, 'Không thể chốt suất dự bị'));
+    } catch (_) {
+      _showMessage('Không thể chốt suất dự bị');
+    } finally {
+      if (mounted) setState(() => _activeFieldAction = null);
+    }
+  }
+
+  Future<void> _withdraw(String currentStatus) async {
+    final isAccepted = currentStatus == 'ACCEPTED';
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Rút đơn ứng tuyển?',
-          style: TextStyle(fontWeight: FontWeight.w800),
+        title: Text(
+          isAccepted ? 'Hủy nhận ca làm việc?' : 'Rút đơn ứng tuyển?',
+          style: const TextStyle(fontWeight: FontWeight.w800),
         ),
-        content: const Text(
-          'Bạn có chắc muốn rút đơn không? Nhà tuyển dụng sẽ nhận được thông báo về việc này.',
+        content: Text(
+          isAccepted
+              ? 'Bạn đã chốt suất cho công việc này. Việc hủy nhận ca sát giờ làm có thể làm giảm điểm uy tín của bạn. Bạn vẫn muốn tiếp tục?'
+              : 'Bạn có chắc muốn rút đơn không? Nhà tuyển dụng sẽ nhận được thông báo về việc này.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Hủy'),
+            child: const Text('Quay lại'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFDC2626),
             ),
-            child: const Text('Rút đơn'),
+            child: Text(isAccepted ? 'Xác nhận hủy' : 'Rút đơn'),
           ),
         ],
       ),
@@ -103,10 +149,7 @@ class _WorkerApplicationDetailScreenState
       _showMessage('Đã rút đơn ứng tuyển thành công');
       await _load();
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map)
-          ? e.response?.data['message']?.toString()
-          : null;
-      _showMessage(msg ?? 'Lỗi khi rút đơn');
+      _showMessage(_extractDioError(e, 'Lỗi khi rút đơn'));
     } catch (_) {
       _showMessage('Không thể rút đơn');
     } finally {
@@ -129,9 +172,7 @@ class _WorkerApplicationDetailScreenState
         ),
       );
     } on DioException catch (error) {
-      final data = error.response?.data;
-      final message = data is Map ? data['message']?.toString() : null;
-      _showMessage(message ?? 'Không thể mở cuộc trò chuyện');
+      _showMessage(_extractDioError(error, 'Không thể mở cuộc trò chuyện'));
     } catch (_) {
       _showMessage('Không thể mở cuộc trò chuyện');
     } finally {
@@ -147,6 +188,28 @@ class _WorkerApplicationDetailScreenState
     } else {
       _showMessage('Không thể mở file CV');
     }
+  }
+
+  Future<void> _openMapsAddress(String address) async {
+    final query = Uri.encodeComponent(address.trim());
+    final uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=$query',
+    );
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else {
+      _showMessage('Không thể mở ứng dụng bản đồ');
+    }
+  }
+
+  String _extractDioError(DioException e, String fallback) {
+    final data = e.response?.data;
+    if (data is Map && data['message'] != null) {
+      final raw = data['message'];
+      if (raw is List) return raw.join(', ');
+      return raw.toString();
+    }
+    return fallback;
   }
 
   void _showMessage(String msg) {
@@ -167,6 +230,8 @@ class _WorkerApplicationDetailScreenState
   @override
   Widget build(BuildContext context) {
     final app = _application;
+    final appModel = app != null ? JobApplication.fromJson(app) : null;
+
     final rawJob = app?['job'];
     final jobMap = rawJob is Map
         ? Map<String, dynamic>.from(rawJob)
@@ -193,8 +258,7 @@ class _WorkerApplicationDetailScreenState
 
     final status = app?['status']?.toString() ?? 'APPLIED';
     final note = app?['note']?.toString().trim();
-    final applyDate =
-    (app?['appliedAt'] ?? app?['createdAt'])?.toString();
+    final applyDate = (app?['appliedAt'] ?? app?['createdAt'])?.toString();
 
     final rawCv = app?['cv'];
     final cv = rawCv is Map
@@ -208,7 +272,13 @@ class _WorkerApplicationDetailScreenState
         ? Map<String, dynamic>.from(rawAppointment)
         : null;
 
-    final canWithdraw = status == 'APPLIED' || status == 'REVIEWING';
+    final canWithdraw = const [
+      'APPLIED',
+      'REVIEWING',
+      'SHORTLISTED',
+      'WAITLIST',
+      'ACCEPTED',
+    ].contains(status);
     final canReapply =
         status == 'WITHDRAWN' && jobMap['status']?.toString() == 'PUBLISHED';
 
@@ -240,9 +310,24 @@ class _WorkerApplicationDetailScreenState
               employerId: employerId,
               status: status,
               applyDate: applyDate,
+              waitlistRank: appModel?.waitlistRank,
             ),
+            if (appModel != null &&
+                (appModel.hasActiveWaitlistOffer ||
+                    appModel.needsReconfirm)) ...[
+              const SizedBox(height: 14),
+              _buildFieldActionCard(appModel),
+            ],
             const SizedBox(height: 14),
-            _buildProgressCard(status),
+            _buildProgressCard(status, appModel?.waitlistRank),
+            if (appModel != null &&
+                (appModel.assignedBranch != null ||
+                    appModel.selectedBranches.isNotEmpty ||
+                    appModel.selectedShifts.isNotEmpty ||
+                    appModel.distanceKm != null)) ...[
+              const SizedBox(height: 14),
+              _buildShiftBranchCard(appModel, status: status),
+            ],
             if (appointment != null) ...[
               const SizedBox(height: 14),
               _buildAppointmentCard(appointment),
@@ -331,14 +416,16 @@ class _WorkerApplicationDetailScreenState
                 width: double.infinity,
                 height: 48,
                 child: OutlinedButton.icon(
-                  onPressed: _withdraw,
+                  onPressed: () => _withdraw(status),
                   icon: const Icon(
                     Icons.cancel_outlined,
                     size: 19,
                   ),
-                  label: const Text(
-                    'Rút đơn ứng tuyển',
-                    style: TextStyle(
+                  label: Text(
+                    status == 'ACCEPTED'
+                        ? 'Hủy nhận ca làm việc'
+                        : 'Rút đơn ứng tuyển',
+                    style: const TextStyle(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -357,6 +444,274 @@ class _WorkerApplicationDetailScreenState
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildFieldActionCard(JobApplication appModel) {
+    if (appModel.hasActiveWaitlistOffer) {
+      final claiming = _activeFieldAction == 'waitlist';
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFFCD34D)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.bolt_rounded,
+                  color: Color(0xFFD97706),
+                  size: 22,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Có suất trống! Còn ${appModel.offerRemainingMinutes} phút để chốt',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Hệ thống vừa mở suất dự bị cho bạn. Hãy xác nhận ngay trước khi suất chuyển cho người tiếp theo.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF78350F),
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: FilledButton.icon(
+                onPressed: _submittingAction ? null : _handleClaimWaitlist,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFD97706),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: claiming
+                    ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+                    : const Icon(Icons.check_circle_rounded),
+                label: Text(
+                  claiming ? 'Đang chốt suất...' : 'Chốt suất dự bị ngay',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final reconfirming = _activeFieldAction == 'reconfirm';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D2563EB),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.fact_check_rounded, color: _primary, size: 20),
+              SizedBox(width: 8),
+              Text(
+                'Xác nhận tham gia ca làm',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Vui lòng xác nhận chắc chắn sẽ đi làm để giữ suất. Nếu quá hạn xác nhận, hệ thống sẽ tự động nhả suất cho ứng viên dự bị.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: Colors.grey.shade600,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: FilledButton.icon(
+              onPressed: _submittingAction ? null : _handleReconfirm,
+              style: FilledButton.styleFrom(
+                backgroundColor: _primary,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: reconfirming
+                  ? const SizedBox(
+                width: 17,
+                height: 17,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+                  : const Icon(Icons.thumb_up_alt_rounded, size: 18),
+              label: Text(
+                reconfirming ? 'Đang xác nhận...' : 'Xác nhận đi làm',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildShiftBranchCard(
+      JobApplication appModel, {
+        required String status,
+      }) {
+    final assignedAddress = appModel.assignedBranch?.address.trim() ?? '';
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Ca làm & Chi nhánh',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+              const Spacer(),
+              if (appModel.distanceKm != null)
+                Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Cách ${appModel.distanceKm!.toStringAsFixed(1)} km',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _primary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (appModel.assignedBranch != null) ...[
+            _detailRow(
+              icon: Icons.storefront_rounded,
+              label: 'Cơ sở nhận',
+              value:
+              '${appModel.assignedBranch!.branchName}${assignedAddress.isNotEmpty ? ' • $assignedAddress' : ''}',
+              valueColor: const Color(0xFF15803D),
+            ),
+            if (assignedAddress.isNotEmpty && status == 'ACCEPTED') ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => _openMapsAddress(assignedAddress),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.directions_outlined, size: 16),
+                  label: const Text(
+                    'Mở bản đồ chỉ đường',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ] else if (appModel.selectedBranches.isNotEmpty)
+            _detailRow(
+              icon: Icons.storefront_outlined,
+              label: 'Chi nhánh',
+              value: appModel.selectedBranches
+                  .map((b) => b.branchName)
+                  .join(', '),
+            ),
+          if (appModel.selectedShifts.isNotEmpty) ...[
+            if (appModel.assignedBranch != null ||
+                appModel.selectedBranches.isNotEmpty)
+              const SizedBox(height: 10),
+            const Text(
+              'Khung ca đã chọn:',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: appModel.selectedShifts.map((s) {
+                return Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Text(
+                    '${s.label} (${s.timeRangeText})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _primary,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -407,6 +762,7 @@ class _WorkerApplicationDetailScreenState
     required String? employerId,
     required String status,
     required String? applyDate,
+    int? waitlistRank,
   }) {
     return _card(
       child: Column(
@@ -485,7 +841,7 @@ class _WorkerApplicationDetailScreenState
           const SizedBox(height: 12),
           Row(
             children: [
-              _statusBadge(status),
+              _statusBadge(status, waitlistRank: waitlistRank),
               const Spacer(),
               if (applyDate != null)
                 Row(
@@ -516,8 +872,8 @@ class _WorkerApplicationDetailScreenState
   Widget _buildCompanyAvatar(String? avatarUrl, String companyName) {
     Widget fallback() {
       final cleaned = companyName.trim();
-      final initial = cleaned.isNotEmpty &&
-          cleaned.toLowerCase() != 'nhà tuyển dụng'
+      final initial =
+      cleaned.isNotEmpty && cleaned.toLowerCase() != 'nhà tuyển dụng'
           ? cleaned.characters.first.toUpperCase()
           : '';
       return Container(
@@ -566,28 +922,55 @@ class _WorkerApplicationDetailScreenState
     );
   }
 
-  Widget _buildProgressCard(String status) {
+  Widget _buildProgressCard(String status, int? waitlistRank) {
     final isWithdrawn = status == 'WITHDRAWN';
-    final isRejected = status == 'REJECTED';
-    final isAccepted = status == 'ACCEPTED';
+    final isRejected = status == 'REJECTED' ||
+        status == 'NO_SHOW' ||
+        status == 'AUTO_RELEASED';
+    final isAccepted = status == 'ACCEPTED' || status == 'COMPLETED';
 
     final int currentStep = switch (status) {
       'APPLIED' => 0,
-      'REVIEWING' => 1,
-      'ACCEPTED' || 'REJECTED' => 2,
+      'REVIEWING' || 'SHORTLISTED' || 'WAITLIST' => 1,
+      'ACCEPTED' ||
+      'COMPLETED' ||
+      'REJECTED' ||
+      'NO_SHOW' ||
+      'AUTO_RELEASED' =>
+      2,
       _ => 0,
     };
 
     final (bannerColor, bannerIcon, bannerText) = switch (status) {
-      'REVIEWING' => (
+      'REVIEWING' || 'SHORTLISTED' => (
       const Color(0xFFD97706),
       Icons.visibility_outlined,
       'Nhà tuyển dụng đang xem xét hồ sơ của bạn. Bạn có thể chủ động nhắn tin để trao đổi thêm.',
       ),
+      'WAITLIST' => (
+      const Color(0xFFD97706),
+      Icons.hourglass_bottom_rounded,
+      'Bạn đang ở hàng chờ dự bị${waitlistRank != null ? ' (vị trí #$waitlistRank)' : ''}. Hệ thống sẽ thông báo ngay khi có suất trống.',
+      ),
       'ACCEPTED' => (
       const Color(0xFF15803D),
       Icons.celebration_rounded,
-      'Chúc mừng! Bạn đã được chấp nhận vào vị trí này. Hãy nhắn tin để xác nhận lịch làm việc.',
+      'Chúc mừng! Bạn đã được chấp nhận vào vị trí này. Hãy xác nhận đi làm đúng hạn và có mặt đúng giờ.',
+      ),
+      'COMPLETED' => (
+      const Color(0xFF15803D),
+      Icons.task_alt_rounded,
+      'Bạn đã hoàn thành ca làm việc này và được cộng điểm uy tín.',
+      ),
+      'NO_SHOW' => (
+      const Color(0xFFDC2626),
+      Icons.warning_amber_rounded,
+      'Hệ thống ghi nhận bạn vắng mặt không báo trước trong ca làm này.',
+      ),
+      'AUTO_RELEASED' => (
+      const Color(0xFF64748B),
+      Icons.timer_off_outlined,
+      'Suất làm việc đã được tự động chuyển cho ứng viên dự bị do quá hạn xác nhận.',
       ),
       'REJECTED' => (
       const Color(0xFFDC2626),
@@ -626,7 +1009,7 @@ class _WorkerApplicationDetailScreenState
                 ),
                 _stepLine(active: currentStep >= 1),
                 _stepDot(
-                  label: 'Đang duyệt',
+                  label: status == 'WAITLIST' ? 'Hàng chờ' : 'Đang duyệt',
                   active: currentStep >= 1,
                   completed: currentStep > 1,
                   color: const Color(0xFFF59E0B),
@@ -634,7 +1017,7 @@ class _WorkerApplicationDetailScreenState
                 _stepLine(active: currentStep >= 2),
                 _stepDot(
                   label: isRejected
-                      ? 'Từ chối'
+                      ? 'Kết thúc'
                       : (isAccepted ? 'Đã nhận' : 'Kết quả'),
                   active: currentStep >= 2,
                   completed: isAccepted,
@@ -1016,12 +1399,20 @@ class _WorkerApplicationDetailScreenState
     );
   }
 
-  Widget _statusBadge(String status) {
+  Widget _statusBadge(String status, {int? waitlistRank}) {
     final (label, color) = switch (status) {
       'APPLIED' => ('Chờ duyệt', _primary),
       'REVIEWING' => ('Đang xem xét', const Color(0xFFF59E0B)),
+      'SHORTLISTED' => ('Tiềm năng', const Color(0xFF0284C7)),
+      'WAITLIST' => (
+      waitlistRank != null ? 'Hàng chờ (#$waitlistRank)' : 'Hàng chờ',
+      const Color(0xFFD97706),
+      ),
       'ACCEPTED' => ('Đã nhận', const Color(0xFF16A34A)),
+      'COMPLETED' => ('Hoàn thành', const Color(0xFF15803D)),
       'REJECTED' => ('Bị từ chối', const Color(0xFFDC2626)),
+      'NO_SHOW' => ('Vắng mặt', const Color(0xFFDC2626)),
+      'AUTO_RELEASED' => ('Thu hồi suất', const Color(0xFF64748B)),
       'WITHDRAWN' => ('Đã rút đơn', const Color(0xFF64748B)),
       _ => ('Không xác định', const Color(0xFF64748B)),
     };

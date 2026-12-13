@@ -179,7 +179,7 @@ class JobService {
   // CATEGORIES & SKILLS
   // =====================================================
 
-  Future<List<Map<String, dynamic>>> getCategories() async {
+  Future<List<Map<String, dynamic>>> getCategories() async{
     final response = await _dio.get('/jobs/meta/categories');
 
     final list = _extractList(
@@ -193,8 +193,14 @@ class JobService {
         .toList();
   }
 
-  Future<List<Map<String, dynamic>>> getSkills() async {
-    final response = await _dio.get('/jobs/meta/skills');
+  Future<List<dynamic>> getSkills({String? categoryId}) async {
+    final response = await _dio.get(
+      '/jobs/meta/skills',
+      queryParameters:
+      (categoryId != null && categoryId.isNotEmpty)
+          ? {'categoryId': categoryId}
+          : null,
+    );
 
     final list = _extractList(
       response.data,
@@ -285,7 +291,7 @@ class JobService {
   // WORKER CV
   // =====================================================
 
-  Future<List<Map<String, dynamic>>> getMyCvs() async {
+  Future<List<dynamic>> getMyCvs() async {
     final response = await _dio.get('/workers/me/cvs');
 
     final list = _extractList(
@@ -300,7 +306,7 @@ class JobService {
   }
 
   // =====================================================
-  // APPLICATION CHECK & APPLY
+  // APPLICATION CHECK & APPLY (1-TAP SHIFT / BRANCH / GPS)
   // =====================================================
 
   Future<bool> hasApplied(String jobId) async {
@@ -337,10 +343,14 @@ class JobService {
     return false;
   }
 
-  Future<void> applyToJob({
+  Future<Map<String, dynamic>> applyToJob({
     required String jobId,
     String? cvId,
     String? note,
+    List<String>? selectedShiftIds,
+    List<String>? selectedBranchIds,
+    double? currentLat,
+    double? currentLng,
   }) async {
     final data = <String, dynamic>{};
 
@@ -353,7 +363,29 @@ class JobService {
       data['note'] = cleanNote;
     }
 
-    await _dio.post('/jobs/$jobId/apply', data: data);
+    if (selectedShiftIds != null && selectedShiftIds.isNotEmpty) {
+      data['selectedShiftIds'] = selectedShiftIds;
+    }
+
+    if (selectedBranchIds != null && selectedBranchIds.isNotEmpty) {
+      data['selectedBranchIds'] = selectedBranchIds;
+    }
+
+    if (currentLat != null && currentLng != null) {
+      data['currentLat'] = currentLat;
+      data['currentLng'] = currentLng;
+    }
+
+    final response = await _dio.post('/jobs/$jobId/apply', data: data);
+    final raw = response.data;
+    if (raw is Map) {
+      final map = Map<String, dynamic>.from(raw);
+      if (map['data'] is Map) {
+        return Map<String, dynamic>.from(map['data']);
+      }
+      return map;
+    }
+    return {};
   }
 
   // =====================================================

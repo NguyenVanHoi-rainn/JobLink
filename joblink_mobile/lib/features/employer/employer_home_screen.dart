@@ -9,10 +9,10 @@ import '../../services/employer_job_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/push_notification_service.dart';
 import '../auth/login_screen.dart';
-import 'employer_messages_screen.dart';
 import 'employer_create_job_screen.dart';
 import 'employer_job_applications_screen.dart';
 import 'employer_job_detail_screen.dart';
+import 'employer_messages_screen.dart';
 import 'employer_notifications_screen.dart';
 import 'employer_profile_screen.dart';
 
@@ -467,7 +467,7 @@ class _EmployerHomeScreenState extends State<EmployerHomeScreen>
 }
 
 // =========================================================
-// EMPLOYER DASHBOARD (REDESIGNED + INTERACTIVE CHART)
+// EMPLOYER DASHBOARD
 // =========================================================
 
 class _EmployerDashboard extends StatefulWidget {
@@ -570,9 +570,8 @@ class _EmployerDashboardState extends State<_EmployerDashboard> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12.5,
-                          fontWeight: topCount > 0
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                          fontWeight:
+                          topCount > 0 ? FontWeight.w600 : FontWeight.w400,
                           color: topCount > 0
                               ? const Color(0xFF2563EB)
                               : const Color(0xFF64748B),
@@ -1162,9 +1161,7 @@ class _RecentJobCompactCard extends StatelessWidget {
     final title = job['title']?.toString() ?? 'Tin tuyển dụng';
     final status = job['status']?.toString() ?? 'DRAFT';
     final statusData = _jobStatus(status);
-    final count = _asMap(job['_count']);
-    final applicantCount =
-        int.tryParse(count?['applications']?.toString() ?? '0') ?? 0;
+    final metrics = _extractJobMetrics(job);
 
     final location = job['location']?.toString().trim() ?? '';
     final salaryNum = num.tryParse(job['salary']?.toString() ?? '');
@@ -1198,6 +1195,38 @@ class _RecentJobCompactCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
+                        if (metrics.isInstantBook) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2.5,
+                            ),
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.bolt_rounded,
+                                  size: 12.5,
+                                  color: Color(0xFF16A34A),
+                                ),
+                                SizedBox(width: 2),
+                                Text(
+                                  'Instant',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF15803D),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         Expanded(
                           child: Text(
                             title,
@@ -1245,27 +1274,52 @@ class _RecentJobCompactCard extends StatelessWidget {
                     InkWell(
                       onTap: onViewApplicants,
                       borderRadius: BorderRadius.circular(6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Icon(
-                            Icons.people_alt_outlined,
-                            size: 14,
-                            color: applicantCount > 0
-                                ? const Color(0xFF2563EB)
-                                : const Color(0xFF64748B),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.people_alt_outlined,
+                                size: 14,
+                                color: metrics.applicantCount > 0
+                                    ? const Color(0xFF2563EB)
+                                    : const Color(0xFF64748B),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${metrics.applicantCount} ứng viên',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: metrics.applicantCount > 0
+                                      ? const Color(0xFF2563EB)
+                                      : const Color(0xFF475569),
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '$applicantCount ứng viên',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: applicantCount > 0
-                                  ? const Color(0xFF2563EB)
-                                  : const Color(0xFF475569),
+                          if (metrics.headcount > 1 || metrics.acceptedCount > 0)
+                            Text(
+                              '· Nhận ${metrics.acceptedCount}/${metrics.headcount}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF059669),
+                              ),
                             ),
-                          ),
+                          if (metrics.waitlistCount > 0)
+                            Text(
+                              '· Hàng chờ ${metrics.waitlistCount}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF7E22CE),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -1287,7 +1341,7 @@ class _RecentJobCompactCard extends StatelessWidget {
 }
 
 // =========================================================
-// JOBS TAB (CLEANED UP - NO TITLE BAR, COMPACT CARDS)
+// JOBS TAB
 // =========================================================
 
 class _EmployerJobsTab extends StatelessWidget {
@@ -1470,9 +1524,7 @@ class _EmployerJobCard extends StatelessWidget {
     final status = job['status']?.toString() ?? 'DRAFT';
     final category = _asMap(job['category']);
     final categoryName = category?['name']?.toString().trim() ?? '';
-    final count = _asMap(job['_count']);
-    final applicantCount =
-        int.tryParse(count?['applications']?.toString() ?? '0') ?? 0;
+    final metrics = _extractJobMetrics(job);
 
     final location = job['location']?.toString().trim() ?? '';
     final salaryNum = num.tryParse(job['salary']?.toString() ?? '');
@@ -1486,6 +1538,13 @@ class _EmployerJobCard extends StatelessWidget {
 
     final showCategoryBadge = categoryName.isNotEmpty &&
         categoryName.toLowerCase() != title.toLowerCase();
+
+    final hasFeatureChips = metrics.isInstantBook ||
+        metrics.headcount > 1 ||
+        metrics.acceptedCount > 0 ||
+        metrics.waitlistCount > 0 ||
+        metrics.shiftCount > 0 ||
+        metrics.branchCount > 0;
 
     final menuItems = <PopupMenuEntry<String>>[
       if (onJobAction != null &&
@@ -1640,6 +1699,52 @@ class _EmployerJobCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (hasFeatureChips) ...[
+                const SizedBox(height: 9),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (metrics.isInstantBook)
+                      const _JobTagPill(
+                        icon: Icons.bolt_rounded,
+                        label: 'Instant Book',
+                        bgColor: Color(0xFFECFDF5),
+                        fgColor: Color(0xFF15803D),
+                        borderColor: Color(0xFFA7F3D0),
+                      ),
+                    if (metrics.headcount > 1 || metrics.acceptedCount > 0)
+                      _JobTagPill(
+                        icon: Icons.how_to_reg_rounded,
+                        label:
+                        'Đã nhận ${metrics.acceptedCount}/${metrics.headcount} suất',
+                        bgColor: const Color(0xFFEFF6FF),
+                        fgColor: const Color(0xFF1D4ED8),
+                      ),
+                    if (metrics.waitlistCount > 0)
+                      _JobTagPill(
+                        icon: Icons.hourglass_top_rounded,
+                        label: 'Hàng chờ: ${metrics.waitlistCount}',
+                        bgColor: const Color(0xFFFAF5FF),
+                        fgColor: const Color(0xFF7E22CE),
+                      ),
+                    if (metrics.shiftCount > 0)
+                      _JobTagPill(
+                        icon: Icons.access_time_rounded,
+                        label: '${metrics.shiftCount} ca làm',
+                        bgColor: const Color(0xFFF1F5F9),
+                        fgColor: const Color(0xFF334155),
+                      ),
+                    if (metrics.branchCount > 0)
+                      _JobTagPill(
+                        icon: Icons.storefront_rounded,
+                        label: '${metrics.branchCount} cơ sở',
+                        bgColor: const Color(0xFFF1F5F9),
+                        fgColor: const Color(0xFF334155),
+                      ),
+                  ],
+                ),
+              ],
               if (shiftSummary.isNotEmpty || location.isNotEmpty) ...[
                 const SizedBox(height: 9),
                 if (shiftSummary.isNotEmpty)
@@ -1664,19 +1769,19 @@ class _EmployerJobCard extends StatelessWidget {
                   Icon(
                     Icons.people_alt_outlined,
                     size: 16,
-                    color: applicantCount > 0
+                    color: metrics.applicantCount > 0
                         ? const Color(0xFF2563EB)
                         : const Color(0xFF64748B),
                   ),
                   const SizedBox(width: 5),
                   Text(
-                    applicantCount > 0
-                        ? '$applicantCount ứng viên'
+                    metrics.applicantCount > 0
+                        ? '${metrics.applicantCount} ứng viên'
                         : 'Chưa có ứng viên',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
-                      color: applicantCount > 0
+                      color: metrics.applicantCount > 0
                           ? const Color(0xFF2563EB)
                           : const Color(0xFF64748B),
                     ),
@@ -1687,7 +1792,7 @@ class _EmployerJobCard extends StatelessWidget {
                     child: FilledButton(
                       onPressed: onViewApplicants,
                       style: FilledButton.styleFrom(
-                        backgroundColor: applicantCount > 0
+                        backgroundColor: metrics.applicantCount > 0
                             ? const Color(0xFF2563EB)
                             : const Color(0xFF1E3A5F),
                         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1696,8 +1801,8 @@ class _EmployerJobCard extends StatelessWidget {
                         ),
                       ),
                       child: Text(
-                        applicantCount > 0
-                            ? 'Xem ứng viên ($applicantCount)'
+                        metrics.applicantCount > 0
+                            ? 'Xem ứng viên (${metrics.applicantCount})'
                             : 'Ứng viên',
                         style: const TextStyle(
                           fontSize: 12.5,
@@ -1711,6 +1816,49 @@ class _EmployerJobCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _JobTagPill extends StatelessWidget {
+  const _JobTagPill({
+    required this.icon,
+    required this.label,
+    required this.bgColor,
+    required this.fgColor,
+    this.borderColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color bgColor;
+  final Color fgColor;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(8),
+        border: borderColor != null ? Border.all(color: borderColor!) : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12.5, color: fgColor),
+          const SizedBox(width: 3.5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: fgColor,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1746,6 +1894,64 @@ class _MetaIconLine extends StatelessWidget {
       ],
     );
   }
+}
+
+class _JobCardMetrics {
+  const _JobCardMetrics({
+    required this.isInstantBook,
+    required this.headcount,
+    required this.acceptedCount,
+    required this.waitlistCount,
+    required this.applicantCount,
+    required this.shiftCount,
+    required this.branchCount,
+  });
+
+  final bool isInstantBook;
+  final int headcount;
+  final int acceptedCount;
+  final int waitlistCount;
+  final int applicantCount;
+  final int shiftCount;
+  final int branchCount;
+}
+
+_JobCardMetrics _extractJobMetrics(Map<String, dynamic> job) {
+  final count = _asMap(job['_count']);
+  final applicantCount =
+      int.tryParse(count?['applications']?.toString() ?? '0') ?? 0;
+  final headcount =
+  (int.tryParse(job['headcount']?.toString() ?? '') ?? 1).clamp(1, 9999);
+  final acceptedCount = int.tryParse(
+    (job['acceptedCount'] ?? count?['accepted'])?.toString() ?? '',
+  ) ??
+      0;
+  final waitlistCount = int.tryParse(
+    (job['waitlistCount'] ?? count?['waitlist'])?.toString() ?? '',
+  ) ??
+      0;
+  final isInstantBook = job['hireMode']?.toString() == 'INSTANT_BOOK' ||
+      job['isInstantBook'] == true;
+
+  final shifts = job['shifts'];
+  final shiftCount = shifts is List
+      ? shifts.length
+      : (int.tryParse(count?['shifts']?.toString() ?? '') ?? 0);
+
+  final branches = job['branches'];
+  final branchCount = branches is List
+      ? branches.length
+      : (int.tryParse(count?['branches']?.toString() ?? '') ?? 0);
+
+  return _JobCardMetrics(
+    isInstantBook: isInstantBook,
+    headcount: headcount,
+    acceptedCount: acceptedCount,
+    waitlistCount: waitlistCount,
+    applicantCount: applicantCount,
+    shiftCount: shiftCount,
+    branchCount: branchCount,
+  );
 }
 
 String _salaryUnitLabel(String? type) {
