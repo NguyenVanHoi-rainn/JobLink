@@ -2,9 +2,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/constants/api_constants.dart';
+import '../../models/auth_user.dart';
 import '../../services/auth_service.dart';
 import '../employer/employer_home_screen.dart';
 import '../worker/worker_home_screen.dart';
+import 'phone_login_screen.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -25,6 +27,80 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   bool _obscurePassword = true;
 
+  Future<void> _navigateByUser(AuthUser user) async {
+    Widget destination;
+
+    if (user.role == 'WORKER') {
+      destination = const WorkerHomeScreen();
+    } else if (user.role == 'EMPLOYER') {
+      destination = const EmployerHomeScreen();
+    } else {
+      await _authService.logout();
+
+      if (!mounted) return;
+
+      _showMessage(
+        'Ứng dụng mobile không dành cho tài khoản Admin',
+        isError: true,
+      );
+      return;
+    }
+
+    if (!mounted) return;
+
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => destination,
+      ),
+          (_) => false,
+    );
+  }
+
+  String _extractDioError(
+      DioException e, {
+        String? fallback401,
+        required String fallback,
+      }) {
+    final data = e.response?.data;
+    String? message;
+
+    if (data is Map) {
+      final rawMessage = data['message'];
+
+      if (rawMessage is List) {
+        message = rawMessage.join('\n');
+      } else if (rawMessage != null) {
+        message = rawMessage.toString();
+      }
+    }
+
+    if (e.response == null) {
+      debugPrint(
+        'Auth API request failed (${ApiConstants.baseUrl}): '
+            '${e.type} ${e.message}',
+      );
+      message = switch (e.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.receiveTimeout =>
+        'Kết nối máy chủ quá thời gian. Hãy kiểm tra Wi-Fi và thử lại.',
+        DioExceptionType.connectionError =>
+        'Không kết nối được máy chủ ${ApiConstants.baseUrl}. '
+            'Hãy đảm bảo điện thoại và máy tính chạy backend cùng Wi-Fi.',
+        _ => 'Không thể kết nối đến máy chủ. Vui lòng thử lại.',
+      };
+    }
+
+    if (message != null && message.trim().isNotEmpty) {
+      return message;
+    }
+
+    if (e.response?.statusCode == 401 && fallback401 != null) {
+      return fallback401;
+    }
+
+    return fallback;
+  }
+
   Future<void> _login() async {
     FocusScope.of(context).unfocus();
 
@@ -44,73 +120,117 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      Widget destination;
-
-      if (user.role == 'WORKER') {
-        destination = const WorkerHomeScreen();
-      } else if (user.role == 'EMPLOYER') {
-        destination = const EmployerHomeScreen();
-      } else {
-        await _authService.logout();
-
-        if (!mounted) return;
-
-        _showMessage(
-          'Ứng dụng mobile không dành cho tài khoản Admin',
-          isError: true,
-        );
-
-        return;
-      }
-
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(
-          builder: (_) => destination,
-        ),
-            (_) => false,
-      );
+      await _navigateByUser(user);
     } on DioException catch (e) {
-      final data = e.response?.data;
-
-      String? message;
-
-      if (data is Map) {
-        final rawMessage = data['message'];
-
-        if (rawMessage is List) {
-          message = rawMessage.join('\n');
-        } else {
-          message = rawMessage?.toString();
-        }
-      }
-
-      if (e.response == null) {
-        debugPrint(
-          'Login API request failed (${ApiConstants.baseUrl}): '
-          '${e.type} ${e.message}',
-        );
-        message = switch (e.type) {
-          DioExceptionType.connectionTimeout ||
-          DioExceptionType.receiveTimeout =>
-            'Kết nối máy chủ quá thời gian. Hãy kiểm tra Wi-Fi và thử lại.',
-          DioExceptionType.connectionError =>
-            'Không kết nối được máy chủ ${ApiConstants.baseUrl}. '
-                'Hãy đảm bảo điện thoại và máy tính chạy backend cùng Wi-Fi.',
-          _ => 'Không thể kết nối đến máy chủ. Vui lòng thử lại.',
-        };
-      }
-
       _showMessage(
-        message ??
-            (e.response?.statusCode == 401
-                ? 'Email hoặc mật khẩu không chính xác'
-                : 'Máy chủ gặp lỗi khi đăng nhập. Vui lòng thử lại.'),
+        _extractDioError(
+          e,
+          fallback401: 'Email hoặc mật khẩu không chính xác',
+          fallback: 'Máy chủ gặp lỗi khi đăng nhập. Vui lòng thử lại.',
+        ),
         isError: true,
       );
     } catch (error) {
       debugPrint('Login failed: $error');
       _showMessage(
         'Không thể đăng nhập lúc này. Vui lòng thử lại.',
+        isError: true,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _googleLogin() async {
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _loading = true;
+    });
+
+    try {
+      final result = await _authService.loginWithGoogle();
+
+      if (!mounted || result == null) return;
+
+      if (result.needsRegistration) {
+        final idToken = result.idToken;
+        if (idToken == null || idToken.isEmpty) {
+          _showMessage(
+            'Không xác định được phiên đăng nhập Google. Vui lòng thử lại.',
+            isError: true,
+          );
+          return;
+        }
+
+        setState(() {
+          _loading = false;
+        });
+
+        final choice = await showModalBottomSheet<_GoogleRoleChoice>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Colors.white,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          builder: (_) => _GoogleRoleSheet(
+            email: result.email ?? '',
+          ),
+        );
+
+        if (!mounted || choice == null) return;
+
+        setState(() {
+          _loading = true;
+        });
+
+        final completed = await _authService.loginWithGoogle(
+          existingIdToken: idToken,
+          role: choice.role,
+          employerType: choice.employerType,
+          phone: choice.phone,
+        );
+
+        if (!mounted) return;
+
+        if (completed?.user == null) {
+          _showMessage(
+            'Chưa hoàn tất tạo tài khoản Google. Vui lòng thử lại.',
+            isError: true,
+          );
+          return;
+        }
+
+        await _navigateByUser(completed!.user!);
+        return;
+      }
+
+      if (result.user != null) {
+        await _navigateByUser(result.user!);
+      } else {
+        _showMessage(
+          'Không nhận được thông tin tài khoản từ máy chủ.',
+          isError: true,
+        );
+      }
+    } on DioException catch (e) {
+      _showMessage(
+        _extractDioError(
+          e,
+          fallback401: 'Phiên đăng nhập Google không hợp lệ hoặc đã hết hạn.',
+          fallback: 'Đăng nhập Google thất bại. Vui lòng thử lại.',
+        ),
+        isError: true,
+      );
+    } catch (error) {
+      debugPrint('Google login failed: $error');
+      _showMessage(
+        'Không thể đăng nhập Google lúc này. Vui lòng thử lại.',
         isError: true,
       );
     } finally {
@@ -137,12 +257,6 @@ class _LoginScreenState extends State<LoginScreen> {
           backgroundColor: isError ? Colors.red.shade700 : null,
         ),
       );
-  }
-
-  void _googleLogin() {
-    _showMessage(
-      'Đăng nhập Google sẽ được kết nối ở bước tiếp theo.',
-    );
   }
 
   @override
@@ -293,8 +407,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 suffixIcon: IconButton(
                                   onPressed: () {
                                     setState(() {
-                                      _obscurePassword =
-                                      !_obscurePassword;
+                                      _obscurePassword = !_obscurePassword;
                                     });
                                   },
                                   icon: Icon(
@@ -334,16 +447,14 @@ class _LoginScreenState extends State<LoginScreen> {
                                 style: FilledButton.styleFrom(
                                   backgroundColor: primaryColor,
                                   shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                    BorderRadius.circular(14),
+                                    borderRadius: BorderRadius.circular(14),
                                   ),
                                 ),
                                 child: _loading
                                     ? const SizedBox(
                                   width: 23,
                                   height: 23,
-                                  child:
-                                  CircularProgressIndicator(
+                                  child: CircularProgressIndicator(
                                     strokeWidth: 2.5,
                                     color: Colors.white,
                                   ),
@@ -388,20 +499,17 @@ class _LoginScreenState extends State<LoginScreen> {
                               width: double.infinity,
                               height: 52,
                               child: OutlinedButton(
-                                onPressed:
-                                _loading ? null : _googleLogin,
+                                onPressed: _loading ? null : _googleLogin,
                                 style: OutlinedButton.styleFrom(
                                   side: BorderSide(
                                     color: Colors.grey.shade300,
                                   ),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                    BorderRadius.circular(14),
+                                    borderRadius: BorderRadius.circular(14),
                                   ),
                                 ),
                                 child: const Row(
-                                  mainAxisAlignment:
-                                  MainAxisAlignment.center,
+                                  mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Text(
                                       'G',
@@ -418,6 +526,42 @@ class _LoginScreenState extends State<LoginScreen> {
                                       ),
                                     ),
                                   ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 52,
+                              child: OutlinedButton.icon(
+                                onPressed: _loading
+                                    ? null
+                                    : () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                      const PhoneLoginScreen(),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(
+                                  Icons.phone_android_rounded,
+                                  size: 20,
+                                ),
+                                label: const Text(
+                                  'Đăng nhập bằng SĐT (Ứng viên)',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  side: BorderSide(
+                                    color: Colors.grey.shade300,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
                                 ),
                               ),
                             ),
@@ -442,8 +586,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) =>
-                                const RegisterScreen(),
+                                builder: (_) => const RegisterScreen(),
                               ),
                             );
                           },
@@ -498,6 +641,197 @@ class _LoginScreenState extends State<LoginScreen> {
         borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(
           color: Colors.red,
+        ),
+      ),
+    );
+  }
+}
+
+class _GoogleRoleChoice {
+  final String role;
+  final String employerType;
+  final String? phone;
+
+  const _GoogleRoleChoice({
+    required this.role,
+    required this.employerType,
+    this.phone,
+  });
+}
+
+class _GoogleRoleSheet extends StatefulWidget {
+  const _GoogleRoleSheet({required this.email});
+
+  final String email;
+
+  @override
+  State<_GoogleRoleSheet> createState() => _GoogleRoleSheetState();
+}
+
+class _GoogleRoleSheetState extends State<_GoogleRoleSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final _phoneController = TextEditingController();
+
+  String _role = 'WORKER';
+  String _employerType = 'COMPANY';
+
+  String _cleanPhone(String raw) {
+    return raw.trim().replaceAll(RegExp(r'[\s().-]'), '');
+  }
+
+  void _submit() {
+    FocusScope.of(context).unfocus();
+
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    final cleanedPhone = _cleanPhone(_phoneController.text);
+
+    Navigator.pop(
+      context,
+      _GoogleRoleChoice(
+        role: _role,
+        employerType: _employerType,
+        phone: (_role == 'EMPLOYER' && cleanedPhone.isNotEmpty)
+            ? cleanedPhone
+            : null,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _phoneController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(22, 20, 22, 22 + bottomInset),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Hoàn tất đăng ký với Google',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              widget.email.isEmpty
+                  ? 'Chọn vai trò cho tài khoản mới của bạn.'
+                  : 'Email ${widget.email} chưa có trên JobLink. '
+                  'Chọn vai trò để tiếp tục:',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13.5),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('Người tìm việc'),
+                  selected: _role == 'WORKER',
+                  onSelected: (_) => setState(() => _role = 'WORKER'),
+                ),
+                ChoiceChip(
+                  label: const Text('Nhà tuyển dụng'),
+                  selected: _role == 'EMPLOYER',
+                  onSelected: (_) => setState(() => _role = 'EMPLOYER'),
+                ),
+              ],
+            ),
+            if (_role == 'EMPLOYER') ...[
+              const SizedBox(height: 14),
+              const Text(
+                'Loại hình nhà tuyển dụng',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Doanh nghiệp / Cửa hàng'),
+                    selected: _employerType == 'COMPANY',
+                    onSelected: (_) => setState(() => _employerType = 'COMPANY'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Cá nhân / Hộ gia đình'),
+                    selected: _employerType == 'INDIVIDUAL',
+                    onSelected: (_) =>
+                        setState(() => _employerType = 'INDIVIDUAL'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _submit(),
+                decoration: InputDecoration(
+                  labelText: 'Số điện thoại liên hệ (tùy chọn)',
+                  hintText: '09xxxxxxxx',
+                  prefixIcon: const Icon(Icons.phone_outlined),
+                  filled: true,
+                  fillColor: const Color(0xFFF8FAFC),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: Colors.grey.shade200),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(
+                      color: Color(0xFF2563EB),
+                      width: 1.5,
+                    ),
+                  ),
+                  errorBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Colors.red),
+                  ),
+                ),
+                validator: (value) {
+                  final cleaned = _cleanPhone(value ?? '');
+                  if (cleaned.isNotEmpty &&
+                      !RegExp(r'^(?:\+84|84|0)\d{9,10}$').hasMatch(cleaned)) {
+                    return 'Số điện thoại chưa đúng định dạng';
+                  }
+                  return null;
+                },
+              ),
+            ],
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: FilledButton(
+                onPressed: _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text(
+                  'Tiếp tục',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -49,6 +49,7 @@ dependencies:
   syncfusion_flutter_xlsio: '>=33.2.13+1 <35.2.13'
   path_provider: ^2.1.5
   share_plus: ^13.0.0
+  google_sign_in: ^6.2.2
 
 dev_dependencies:
   flutter_test:

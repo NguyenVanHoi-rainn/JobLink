@@ -5,11 +5,14 @@ class ApiConstants {
 
   static const String _apiHost = String.fromEnvironment(
     'JOBLINK_API_HOST',
-    defaultValue: '192.168.1.5',
+    defaultValue: '192.168.1.30',
   );
   static const String _configuredBaseUrl = String.fromEnvironment(
     'JOBLINK_API_BASE_URL',
   );
+
+  static const String googleWebClientId =
+      '448979997020-3fvgtckuuhv1g1p5agkpnla2kki5hfgi.apps.googleusercontent.com';
 
   static String get baseUrl {
     if (_configuredBaseUrl.isNotEmpty) {

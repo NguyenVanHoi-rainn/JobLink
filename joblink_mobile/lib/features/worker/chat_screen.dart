@@ -541,22 +541,24 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // ==============================
-  // 3-DOT RECRUITMENT SUPPORT MENU (MODERNIZED)
+  // 3-DOT MENU (CLEAN & COMPACT)
   // ==============================
 
   void _showMoreOptionsSheet() {
-    final workLocation =
-        conversation.defaultAppointmentLocation ?? conversation.jobLocation;
-    final apptCount = _messages
-        .where(
-          (m) => m.recalledAt == null && m.messageType == 'APPOINTMENT_CARD',
-    )
-        .length;
-    final mediaCount = _messages
+    final trimmedLocation = (conversation.defaultAppointmentLocation ??
+        conversation.jobLocation ??
+        '')
+        .trim();
+    final hasLocation = trimmedLocation.isNotEmpty;
+    final jobTitle = conversation.jobTitle?.trim() ?? '';
+    final statusText = _presenceStatusText ?? conversation.subtitle;
+    final archiveCount = _messages
         .where(
           (m) =>
       m.recalledAt == null &&
-          (m.messageType == 'IMAGE' || m.messageType == 'FILE'),
+          (m.messageType == 'APPOINTMENT_CARD' ||
+              m.messageType == 'IMAGE' ||
+              m.messageType == 'FILE'),
     )
         .length;
 
@@ -565,368 +567,226 @@ class _ChatScreenState extends State<ChatScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: Color(0xFFF4F6FA),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
           ),
-          child: SafeArea(
-            top: false,
-            child: DraggableScrollableSheet(
-              initialChildSize: 0.78,
-              minChildSize: 0.5,
-              maxChildSize: 0.93,
-              expand: false,
-              builder: (context, scrollController) {
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10, bottom: 8),
-                      child: Container(
-                        width: 38,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFCBD5E1),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Color(0xFFF4F6FA),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Drag handle cố định trên cùng
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, bottom: 6),
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFCBD5E1),
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                    Expanded(
-                      child: ListView(
-                        controller: scrollController,
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Profile Header Card
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(20),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x0A0F172A),
-                                  blurRadius: 12,
-                                  offset: Offset(0, 3),
-                                ),
-                              ],
-                            ),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    AppAvatar(
-                                      imageUrl: _conversationAvatarUrl,
-                                      name: conversation.displayName,
-                                      radius: 28,
-                                      fallbackIcon: _conversationIcon(),
-                                    ),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            conversation.displayName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 17.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: Color(0xFF0F172A),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Row(
-                                            children: [
-                                              Container(
-                                                width: 7,
-                                                height: 7,
-                                                decoration: BoxDecoration(
-                                                  color: _statusDotActive
-                                                      ? const Color(0xFF16A34A)
-                                                      : const Color(0xFF94A3B8),
-                                                  shape: BoxShape.circle,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 5),
-                                              Text(
-                                                _presenceStatusText ??
-                                                    conversation.subtitle,
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                  color: Color(0xFF64748B),
-                                                  fontWeight: FontWeight.w500,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          if (conversation.jobTitle != null &&
-                                              conversation
-                                                  .jobTitle!.isNotEmpty) ...[
-                                            const SizedBox(height: 7),
-                                            Container(
-                                              padding:
-                                              const EdgeInsets.symmetric(
-                                                horizontal: 9,
-                                                vertical: 4,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFEFF6FF),
-                                                borderRadius:
-                                                BorderRadius.circular(8),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  const Icon(
-                                                    Icons.work_outline_rounded,
-                                                    size: 13,
-                                                    color: Color(0xFF2563EB),
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Flexible(
-                                                    child: Text(
-                                                      conversation.jobTitle!,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                      TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        color:
-                                                        Color(0xFF1D4ED8),
-                                                        fontWeight:
-                                                        FontWeight.w700,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 16),
-                                const Divider(
-                                  height: 1,
-                                  color: Color(0xFFF1F5F9),
-                                ),
-                                const SizedBox(height: 14),
-                                Row(
-                                  mainAxisAlignment:
-                                  MainAxisAlignment.spaceAround,
-                                  children: [
-                                    _RoundHeaderAction(
-                                      icon: Icons.search_rounded,
-                                      label: 'Tìm kiếm',
-                                      onTap: () {
-                                        Navigator.pop(sheetContext);
-                                        setState(() => _searchingInChat = true);
-                                      },
-                                    ),
-                                    if (conversation.type == 'PRIVATE')
-                                      _RoundHeaderAction(
-                                        icon: Icons.call_rounded,
-                                        label: 'Gọi thoại',
-                                        onTap: () {
-                                          Navigator.pop(sheetContext);
-                                          _startVoiceCall();
-                                        },
-                                      ),
-                                    _RoundHeaderAction(
-                                      icon: _isPinned
-                                          ? Icons.push_pin_rounded
-                                          : Icons.push_pin_outlined,
-                                      label: _isPinned ? 'Bỏ ghim' : 'Ghim chat',
-                                      active: _isPinned,
-                                      onTap: () async {
-                                        final wasPinned = _isPinned;
-                                        Navigator.pop(sheetContext);
-                                        final updated = await _chatService
-                                            .togglePinConversation(
-                                          conversation.id,
-                                        );
-                                        if (!mounted) return;
-                                        setState(() => _prefs = updated);
-                                        _showChatMessage(
-                                          wasPinned
-                                              ? 'Đã bỏ ghim'
-                                              : 'Đã ghim hội thoại',
-                                        );
-                                      },
-                                    ),
-                                    _RoundHeaderAction(
-                                      icon: _isMuted
-                                          ? Icons.notifications_off_rounded
-                                          : Icons.notifications_none_rounded,
-                                      label: _isMuted ? 'Bật lại' : 'Tắt tiếng',
-                                      active: _isMuted,
-                                      onTap: () async {
-                                        final wasMuted = _isMuted;
-                                        Navigator.pop(sheetContext);
-                                        final updated = await _chatService
-                                            .toggleMuteConversation(
-                                          conversation.id,
-                                        );
-                                        if (!mounted) return;
-                                        setState(() => _prefs = updated);
-                                        _showChatMessage(
-                                          wasMuted
-                                              ? 'Đã bật lại thông báo'
-                                              : 'Đã tắt thông báo',
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ],
+                          // Header căn giữa tối giản
+                          Center(
+                            child: AppAvatar(
+                              imageUrl: _conversationAvatarUrl,
+                              name: conversation.displayName,
+                              radius: 30,
+                              fallbackIcon: _conversationIcon(),
                             ),
                           ),
-
-                          const SizedBox(height: 12),
-
-                          // Quick Local Note Card
-                          Material(
-                            color: const Color(0xFFFFFBEB),
-                            borderRadius: BorderRadius.circular(16),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(16),
-                              onTap: () {
-                                Navigator.pop(sheetContext);
-                                _editQuickNoteDialog();
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 12,
-                                ),
+                          const SizedBox(height: 10),
+                          Text(
+                            conversation.displayName,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: const Color(0xFFFDE68A),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 34,
-                                      height: 34,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFEF3C7),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: const Icon(
-                                        Icons.sticky_note_2_outlined,
-                                        size: 18,
-                                        color: Color(0xFFD97706),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 11),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                        children: [
-                                          const Text(
-                                            'Ghi chú riêng cho cuộc trò chuyện',
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: Color(0xFF92400E),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            _quickNote.isEmpty
-                                                ? 'Chạm để lưu ghi chú (VD: ca làm, mức lương, người liên hệ...)'
-                                                : _quickNote,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: _quickNote.isEmpty
-                                                  ? const Color(0xFFB45309)
-                                                  : const Color(0xFF78350F),
-                                              fontWeight: _quickNote.isEmpty
-                                                  ? FontWeight.w400
-                                                  : FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const Icon(
-                                      Icons.edit_outlined,
-                                      size: 17,
-                                      color: Color(0xFFD97706),
-                                    ),
-                                  ],
+                                  color: _statusDotActive
+                                      ? const Color(0xFF16A34A)
+                                      : const Color(0xFF94A3B8),
+                                  shape: BoxShape.circle,
                                 ),
                               ),
-                            ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  jobTitle.isNotEmpty
+                                      ? '$statusText · $jobTitle'
+                                      : statusText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Color(0xFF64748B),
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+
+                          // Hàng 4 nút nhanh dàn đều
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _RoundHeaderAction(
+                                  icon: Icons.search_rounded,
+                                  label: 'Tìm kiếm',
+                                  onTap: () {
+                                    Navigator.pop(sheetContext);
+                                    setState(() => _searchingInChat = true);
+                                  },
+                                ),
+                              ),
+                              if (conversation.type == 'PRIVATE')
+                                Expanded(
+                                  child: _RoundHeaderAction(
+                                    icon: Icons.call_outlined,
+                                    label: 'Gọi',
+                                    onTap: () {
+                                      Navigator.pop(sheetContext);
+                                      _startVoiceCall();
+                                    },
+                                  ),
+                                ),
+                              Expanded(
+                                child: _RoundHeaderAction(
+                                  icon: _isPinned
+                                      ? Icons.push_pin_rounded
+                                      : Icons.push_pin_outlined,
+                                  label: _isPinned ? 'Bỏ ghim' : 'Ghim',
+                                  active: _isPinned,
+                                  onTap: () async {
+                                    final wasPinned = _isPinned;
+                                    Navigator.pop(sheetContext);
+                                    final updated = await _chatService
+                                        .togglePinConversation(conversation.id);
+                                    if (!mounted) return;
+                                    setState(() => _prefs = updated);
+                                    _showChatMessage(
+                                      wasPinned
+                                          ? 'Đã bỏ ghim'
+                                          : 'Đã ghim hội thoại',
+                                    );
+                                  },
+                                ),
+                              ),
+                              Expanded(
+                                child: _RoundHeaderAction(
+                                  icon: _isMuted
+                                      ? Icons.notifications_off_rounded
+                                      : Icons.notifications_none_rounded,
+                                  label: _isMuted ? 'Bật tiếng' : 'Tắt tiếng',
+                                  active: _isMuted,
+                                  onTap: () async {
+                                    final wasMuted = _isMuted;
+                                    Navigator.pop(sheetContext);
+                                    final updated = await _chatService
+                                        .toggleMuteConversation(
+                                        conversation.id);
+                                    if (!mounted) return;
+                                    setState(() => _prefs = updated);
+                                    _showChatMessage(
+                                      wasMuted
+                                          ? 'Đã bật lại thông báo'
+                                          : 'Đã tắt thông báo',
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
 
-                          const SizedBox(height: 16),
-                          const _SheetSectionLabel('HỖ TRỢ TUYỂN DỤNG & LÀM VIỆC'),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 18),
 
-                          // Grouped Section Card 1
+                          // Ghi chú thu gọn 1 dòng
+                          _GroupedMenuCard(
+                            children: [
+                              _SupportTile(
+                                icon: Icons.sticky_note_2_outlined,
+                                iconColor: const Color(0xFFD97706),
+                                title: _quickNote.isEmpty
+                                    ? 'Ghi chú riêng'
+                                    : _quickNote,
+                                trailingText:
+                                _quickNote.isEmpty ? 'Thêm' : 'Sửa',
+                                onTap: () {
+                                  Navigator.pop(sheetContext);
+                                  _editQuickNoteDialog();
+                                },
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 14),
+                          const _SheetSectionLabel('TIỆN ÍCH'),
+                          const SizedBox(height: 6),
                           _GroupedMenuCard(
                             children: [
                               if (_canCreateAppointmentCard)
                                 _SupportTile(
-                                  icon: Icons.event_available_rounded,
-                                  iconBg: const Color(0xFFDCFCE7),
+                                  icon: Icons.event_available_outlined,
                                   iconColor: const Color(0xFF16A34A),
-                                  title: 'Tạo thẻ lịch hẹn làm việc',
-                                  subtitle:
-                                  'Chốt thời gian, địa điểm & xác nhận',
+                                  title: 'Tạo lịch hẹn',
                                   onTap: () {
                                     Navigator.pop(sheetContext);
                                     _showCreateAppointmentSheet();
                                   },
                                 ),
                               _SupportTile(
-                                icon: Icons.flash_on_rounded,
-                                iconBg: const Color(0xFFFEF3C7),
-                                iconColor: const Color(0xFFD97706),
-                                title: 'Mẫu câu phản hồi nhanh',
-                                subtitle: _isEmployer
-                                    ? 'Mời nhận việc, hỏi lịch rảnh, dặn dò'
-                                    : 'Xác nhận đi làm, hỏi địa chỉ, xin thông tin',
+                                icon: Icons.bolt_rounded,
+                                title: 'Mẫu câu nhanh',
                                 onTap: () {
                                   Navigator.pop(sheetContext);
                                   _showQuickRepliesSheet();
                                 },
                               ),
                               _SupportTile(
-                                icon: Icons.folder_shared_outlined,
-                                iconBg: const Color(0xFFEFF6FF),
-                                iconColor: const Color(0xFF2563EB),
-                                title: 'Kho lịch hẹn, ảnh & tài liệu',
-                                subtitle:
-                                '$apptCount lịch hẹn · $mediaCount ảnh & tệp đã gửi',
+                                icon: Icons.folder_outlined,
+                                title: 'Kho lưu trữ',
+                                trailingText: '$archiveCount',
                                 onTap: () {
                                   Navigator.pop(sheetContext);
                                   _showSharedMediaSheet();
                                 },
                               ),
-                              if (workLocation != null &&
-                                  workLocation.trim().isNotEmpty)
+                              if (hasLocation)
                                 _SupportTile(
-                                  icon: Icons.map_outlined,
-                                  iconBg: const Color(0xFFF3E8FF),
-                                  iconColor: const Color(0xFF7C3AED),
-                                  title: 'Chỉ đường tới nơi làm việc',
-                                  subtitle: workLocation.trim(),
+                                  icon: Icons.directions_outlined,
+                                  title: 'Chỉ đường',
                                   onTap: () async {
                                     Navigator.pop(sheetContext);
-                                    final query = Uri.encodeComponent(
-                                      workLocation.trim(),
-                                    );
+                                    final query =
+                                    Uri.encodeComponent(trimmedLocation);
                                     final uri = Uri.parse(
                                       'https://www.google.com/maps/search/?api=1&query=$query',
                                     );
@@ -938,13 +798,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               if (_canSend)
                                 _SupportTile(
-                                  icon: Icons.share_location_rounded,
-                                  iconBg: const Color(0xFFE0F2FE),
-                                  iconColor: const Color(0xFF0284C7),
-                                  title: 'Chia sẻ địa chỉ vào khung chat',
-                                  subtitle:
-                                  'Gửi kèm liên kết mở nhanh trên bản đồ',
-                                  showDivider: false,
+                                  icon: Icons.location_on_outlined,
+                                  title: 'Gửi địa chỉ',
                                   onTap: () {
                                     Navigator.pop(sheetContext);
                                     _sendLocationMessage();
@@ -953,22 +808,17 @@ class _ChatScreenState extends State<ChatScreen> {
                             ],
                           ),
 
-                          const SizedBox(height: 16),
-                          const _SheetSectionLabel('QUẢN LÝ & AN TOÀN'),
-                          const SizedBox(height: 8),
-
-                          // Grouped Section Card 2
+                          const SizedBox(height: 14),
+                          const _SheetSectionLabel('QUẢN LÝ'),
+                          const SizedBox(height: 6),
                           _GroupedMenuCard(
                             children: [
                               _SupportTile(
                                 icon: Icons.group_outlined,
-                                iconBg: const Color(0xFFF1F5F9),
-                                iconColor: const Color(0xFF334155),
-                                title:
-                                'Thành viên (${conversation.members.length})',
-                                subtitle: _canChangeGroupAvatar
-                                    ? 'Xem thành viên & đổi ảnh nhóm'
-                                    : 'Xem danh sách người tham gia',
+                                title: 'Thành viên',
+                                trailingText: _canChangeGroupAvatar
+                                    ? '${conversation.members.length} · Đổi ảnh'
+                                    : '${conversation.members.length}',
                                 onTap: () {
                                   Navigator.pop(sheetContext);
                                   _showConversationMembers();
@@ -976,12 +826,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               ),
                               _SupportTile(
                                 icon: Icons.shield_outlined,
-                                iconBg: const Color(0xFFFEE2E2),
-                                iconColor: const Color(0xFFDC2626),
-                                title: 'Báo cáo vi phạm & lừa đảo',
-                                subtitle:
-                                'Báo cáo thu phí trái phép hoặc quấy rối',
-                                showDivider: false,
+                                title: 'Báo cáo vi phạm',
+                                destructive: true,
                                 onTap: () {
                                   Navigator.pop(sheetContext);
                                   _showSafetyReportDialog();
@@ -992,9 +838,9 @@ class _ChatScreenState extends State<ChatScreen> {
                         ],
                       ),
                     ),
-                  ],
-                );
-              },
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -3060,14 +2906,14 @@ class _SheetSectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4),
+      padding: const EdgeInsets.only(left: 6),
       child: Text(
         text,
         style: const TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.6,
-          color: Color(0xFF64748B),
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.7,
+          color: Color(0xFF94A3B8),
         ),
       ),
     );
@@ -3081,22 +2927,31 @@ class _GroupedMenuCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final items = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      items.add(children[i]);
+      if (i < children.length - 1) {
+        items.add(
+          const Divider(
+            height: 1,
+            indent: 50,
+            endIndent: 14,
+            color: Color(0xFFF1F5F9),
+          ),
+        );
+      }
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x080F172A),
-            blurRadius: 10,
-            offset: Offset(0, 2),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE8EEF5)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: children,
+        children: items,
       ),
     );
   }
@@ -3119,35 +2974,40 @@ class _RoundHeaderAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 44,
-              height: 44,
+              width: 46,
+              height: 46,
               decoration: BoxDecoration(
-                color: active
-                    ? const Color(0xFFDBEAFE)
-                    : const Color(0xFFF1F5F9),
+                color: active ? const Color(0xFFDBEAFE) : Colors.white,
                 shape: BoxShape.circle,
+                border: Border.all(
+                  color: active
+                      ? const Color(0xFFBFDBFE)
+                      : const Color(0xFFE2E8F0),
+                ),
               ),
               child: Icon(
                 icon,
-                size: 20,
+                size: 21,
                 color: active
                     ? const Color(0xFF2563EB)
-                    : const Color(0xFF334155),
+                    : const Color(0xFF1E293B),
               ),
             ),
             const SizedBox(height: 6),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w600,
                 color: active
                     ? const Color(0xFF2563EB)
                     : const Color(0xFF475569),
@@ -3215,72 +3075,68 @@ class _AttachmentGridTile extends StatelessWidget {
 class _SupportTile extends StatelessWidget {
   const _SupportTile({
     required this.icon,
-    required this.iconBg,
-    required this.iconColor,
     required this.title,
-    required this.subtitle,
     required this.onTap,
-    this.showDivider = true,
+    this.iconColor = const Color(0xFF334155),
+    this.trailingText,
+    this.destructive = false,
   });
 
   final IconData icon;
-  final Color iconBg;
   final Color iconColor;
   final String title;
-  final String subtitle;
+  final String? trailingText;
+  final bool destructive;
   final VoidCallback onTap;
-  final bool showDivider;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 2,
-          ),
-          leading: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: iconBg,
-              borderRadius: BorderRadius.circular(12),
+    final color = destructive ? const Color(0xFFDC2626) : iconColor;
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: color),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                  color: destructive
+                      ? const Color(0xFFDC2626)
+                      : const Color(0xFF0F172A),
+                ),
+              ),
             ),
-            child: Icon(icon, color: iconColor, size: 20),
-          ),
-          title: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF0F172A),
+            if (trailingText != null) ...[
+              const SizedBox(width: 8),
+              Text(
+                trailingText!,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF94A3B8),
+                ),
+              ),
+            ],
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 19,
+              color: destructive
+                  ? const Color(0xFFFCA5A5)
+                  : const Color(0xFFCBD5E1),
             ),
-          ),
-          subtitle: Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-          ),
-          trailing: const Icon(
-            Icons.chevron_right_rounded,
-            size: 20,
-            color: Color(0xFF94A3B8),
-          ),
-          onTap: onTap,
+          ],
         ),
-        if (showDivider)
-          const Divider(
-            height: 1,
-            indent: 68,
-            endIndent: 14,
-            color: Color(0xFFF1F5F9),
-          ),
-      ],
+      ),
     );
   }
 }

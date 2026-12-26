@@ -9,7 +9,8 @@ datasource db {
 
 model User {
   id                   String               @id @default(uuid()) @db.Uuid
-  email                String               @unique @db.VarChar(255)
+  email                String?              @unique @db.VarChar(255) 
+  phone                String?              @unique @db.VarChar(20)  
   passwordHash         String?              @map("password_hash") @db.VarChar(255)
   role                 UserRole
   status               UserStatus           @default(ACTIVE)
@@ -592,6 +593,19 @@ model EmployerReview {
   @@index([employerId])
   @@index([workerId])
   @@map("employer_reviews")
+}
+
+model PhoneOtp {
+  id         String    @id @default(uuid()) @db.Uuid
+  phone      String    @db.VarChar(20) // Lưu chuẩn E.164: +84xxxxxxxxx
+  codeHash   String    @map("code_hash") @db.VarChar(255)
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([phone, createdAt])
+  @@map("phone_otps")
 }
 
 enum UserRole {

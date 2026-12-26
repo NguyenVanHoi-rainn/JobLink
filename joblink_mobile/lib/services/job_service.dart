@@ -246,6 +246,44 @@ class JobService {
         .toList();
   }
 
+
+  // =====================================================
+  // AI ASSISTANT (CHỚP)
+  // =====================================================
+
+  Future<Map<String, dynamic>> askAssistant({
+    required String message,
+    List<Map<String, dynamic>> history = const [],
+    Map<String, dynamic> currentFilters = const {},
+    double? latitude,
+    double? longitude,
+  }) async {
+    final response = await _dio.post(
+      '/ai/assistant/chat',
+      data: {
+        'message': message,
+        'history': history,
+        'currentFilters': currentFilters,
+        'latitude': latitude,
+        'longitude': longitude,
+      },
+      options: Options(receiveTimeout: const Duration(seconds: 25)),
+    );
+
+    final raw = response.data;
+    if (raw is Map) {
+      final map = Map<String, dynamic>.from(raw);
+      final nested = map['data'];
+
+      if (nested is Map && nested.containsKey('answer')) {
+        return Map<String, dynamic>.from(nested);
+      }
+
+      return map;
+    }
+
+    return <String, dynamic>{};
+  }
   // =====================================================
   // SAVED JOB
   // =====================================================

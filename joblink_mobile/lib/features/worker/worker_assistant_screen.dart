@@ -1,9 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/job.dart';
 import '../../services/job_service.dart';
 import 'job_detail_screen.dart';
-import 'worker_assistant_query.dart';
 
 class WorkerAssistantScreen extends StatefulWidget {
   const WorkerAssistantScreen({super.key, this.guestMode = false});
@@ -18,16 +18,43 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
   static const _primary = Color(0xFF2563EB);
   static const _suggestions = [
     'Việc làm bán thời gian',
-    'Việc làm phục vụ ở TP. Hồ Chí Minh',
-    'Công việc cho sinh viên',
-    'Việc làm theo ca',
+    'Phục vụ ca tối ở TP. Hồ Chí Minh',
+    'Việc không cần CV lương từ 30k/h',
+    'Mẹo phỏng vấn việc part-time',
   ];
+
+  static const Map<String, String> _shiftLabels = {
+    'MORNING': 'Ca sáng',
+    'AFTERNOON': 'Ca chiều',
+    'EVENING': 'Ca tối',
+    'NIGHT': 'Ca đêm',
+    'FLEXIBLE': 'Giờ linh hoạt',
+  };
+
+  static const Map<String, String> _salarySuffix = {
+    'HOURLY': '/giờ',
+    'DAILY': '/ngày',
+    'SHIFT': '/ca',
+    'MONTHLY': '/tháng',
+    'FIXED': ' trọn việc',
+  };
+
+  static const Map<String, String> _dayLabels = {
+    'MONDAY': 'T2',
+    'TUESDAY': 'T3',
+    'WEDNESDAY': 'T4',
+    'THURSDAY': 'T5',
+    'FRIDAY': 'T6',
+    'SATURDAY': 'T7',
+    'SUNDAY': 'CN',
+  };
 
   final JobService _jobService = JobService();
   final TextEditingController _inputController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final List<_AssistantTurn> _turns = [];
 
+  Map<String, dynamic> _currentFilters = {};
   JobSearchResult? _latestResult;
   int _requestSerial = 0;
   bool _sending = false;
@@ -43,9 +70,26 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     final text = (suggestion ?? _inputController.text).trim();
     if (text.isEmpty || _sending) return;
 
+    // Lấy tối đa 6 lượt hoàn tất gần nhất TRƯỚC khi thêm câu hỏi hiện tại
+    final priorTurns = _turns
+        .where((t) => !t.loading && !t.isError && t.answer.isNotEmpty)
+        .toList();
+    final recentTurns = priorTurns.length > 6
+        ? priorTurns.sublist(priorTurns.length - 6)
+        : priorTurns;
+    final history = recentTurns
+        .expand(
+          (t) => <Map<String, dynamic>>[
+        {'role': 'user', 'content': t.question},
+        {'role': 'assistant', 'content': t.answer},
+      ],
+    )
+        .toList();
+
     _inputController.clear();
     final turn = _AssistantTurn(question: text);
     final serial = ++_requestSerial;
+
     setState(() {
       _turns.add(turn);
       _sending = true;
@@ -53,50 +97,108 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     });
     _scrollToLatest();
 
-    final query = WorkerAssistantQuery.parse(text);
-    if (query == null) {
+    try {
+      final data = await _jobService.askAssistant(
+        message: text,
+        history: history,
+        currentFilters: Map<String, dynamic>.from(_currentFilters),
+      );
+
+      if (!mounted || serial != _requestSerial) return;
+
+      final intent = data['intent']?.toString() ?? 'SEARCH_JOBS';
+      final rawAnswer = data['answer']?.toString().trim();
+      final relaxedSearch = data['relaxedSearch'] == true;
+      debugPrint(
+        'Chớp response: intent=$intent, usedLlm=${data['usedLlm']}, relaxed=$relaxedSearch',
+      );
+
+      JobSearchResult? result;
+      List<String> filterLabels = const [];
+
+      if (intent == 'SEARCH_JOBS') {
+        final rawResult = data['result'];
+        final rawMap = rawResult is Map
+            ? Map<String, dynamic>.from(rawResult)
+            : null;
+        final rawItemsValue = rawMap?['items'];
+        final rawItems = rawItemsValue is List ? rawItemsValue : const [];
+        final items = rawItems
+            .whereType()
+            .map((item) => Job.fromJson(Map<String, dynamic>.from(item)))
+            .where((job) => job.id.isNotEmpty)
+            .toList();
+        final page = _asInt(rawMap?['page']) ?? 1;
+        final limit = _asInt(rawMap?['limit']) ?? 30;
+        final total = _asInt(rawMap?['total']) ?? items.length;
+        final totalPages = _asInt(rawMap?['totalPages']) ??
+            (total == 0 ? 0 : (total / (limit <= 0 ? 1 : limit)).ceil());
+
+        if (items.isNotEmpty) {
+          result = JobSearchResult(
+            items: items,
+            page: page,
+            limit: limit,
+            total: total,
+            totalPages: totalPages,
+          );
+        }
+
+        if (data['appliedFilters'] is Map) {
+          _currentFilters = Map<String, dynamic>.from(
+            data['appliedFilters'] as Map,
+          );
+          filterLabels = _formatFilterLabels(_currentFilters);
+        }
+      }
+
       setState(() {
-        turn.answer =
-        'Chớp chỉ hỗ trợ tìm việc từ dữ liệu trên JobLink. Bạn có thể hỏi về vị trí, khu vực, ca làm hoặc mức lương nhé!';
+        turn.answer = (rawAnswer != null && rawAnswer.isNotEmpty)
+            ? rawAnswer
+            : 'Chớp đã kiểm tra xong.';
+        turn.result = result;
+        turn.filterLabels = filterLabels;
+        turn.relaxedSearch = relaxedSearch;
+        turn.loading = false;
+        _latestResult = result;
+        _sending = false;
+      });
+    } catch (e) {
+      debugPrint('Lỗi gọi trợ lý Chớp: $e');
+      if (!mounted || serial != _requestSerial) return;
+
+      setState(() {
+        turn.answer = _friendlyError(e);
+        turn.isError = true;
         turn.loading = false;
         _sending = false;
       });
-      _scrollToLatest();
-      return;
     }
 
-    try {
-      final result = await _jobService.searchJobs(
-        keyword: query.keyword,
-        location: query.location,
-        page: 1,
-        limit: 50,
-      );
-      if (!mounted) return;
-      setState(() {
-        turn.result = result;
-        turn.answer = result.total == 0
-            ? 'Mình chưa tìm thấy việc phù hợp với yêu cầu này. Bạn thử đổi từ khóa hoặc khu vực nhé.'
-            : 'Mình tìm thấy ${result.total} công việc phù hợp trên JobLink:';
-        turn.loading = false;
-        if (serial == _requestSerial) _latestResult = result;
-        _sending = serial == _requestSerial ? false : _sending;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        turn.answer =
-        'Mình chưa thể tải kết quả việc làm lúc này. Bạn thử lại sau nhé.';
-        turn.loading = false;
-        if (serial == _requestSerial) _sending = false;
-      });
-    }
     _scrollToLatest();
+  }
+
+  void _resetConversation() {
+    FocusScope.of(context).unfocus();
+    _inputController.clear();
+    setState(() {
+      _requestSerial++;
+      _turns.clear();
+      _latestResult = null;
+      _currentFilters = {};
+      _sending = false;
+    });
+  }
+
+  void _clearRememberedFilters() {
+    setState(() {
+      _currentFilters = {};
+    });
   }
 
   void _scrollToLatest() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      if (mounted && _scrollController.hasClients) {
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
           duration: const Duration(milliseconds: 280),
@@ -174,8 +276,140 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     );
   }
 
+  String _friendlyError(Object error) {
+    if (error is DioException) {
+      final data = error.response?.data;
+      if (data is Map) {
+        final message = data['message'];
+        if (message is List && message.isNotEmpty) return message.join('\n');
+        if (message != null && message.toString().trim().isNotEmpty) {
+          return message.toString();
+        }
+      }
+      if (error.type == DioExceptionType.connectionError) {
+        return 'Không thể kết nối tới máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.';
+      }
+      if (error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.receiveTimeout) {
+        return 'Chớp phản hồi quá thời gian. Bạn thử gửi lại câu hỏi nhé.';
+      }
+    }
+    return 'Mình chưa thể tải kết quả việc làm lúc này. Bạn thử lại sau nhé.';
+  }
+
+  List<String> _formatFilterLabels(Map<String, dynamic> filters) {
+    final labels = <String>[];
+
+    final keyword = filters['keyword']?.toString().trim();
+    if (keyword != null && keyword.isNotEmpty) {
+      labels.add('Từ khóa: $keyword');
+    }
+
+    final categoryName = filters['categoryName']?.toString().trim();
+    if (categoryName != null && categoryName.isNotEmpty) {
+      labels.add(categoryName);
+    }
+
+    final location = filters['location']?.toString().trim();
+    if (location != null && location.isNotEmpty) {
+      labels.add('Tại: $location');
+    }
+
+    final employerType = filters['employerType']?.toString();
+    if (employerType == 'COMPANY') {
+      labels.add('Doanh nghiệp');
+    } else if (employerType == 'INDIVIDUAL') {
+      labels.add('Cá nhân / Hộ GĐ');
+    }
+
+    final shiftType = filters['shiftType']?.toString();
+    final shiftLabel = shiftType != null ? _shiftLabels[shiftType] : null;
+    if (shiftLabel != null) {
+      labels.add(shiftLabel);
+    }
+
+    final rawDays = filters['workDays'];
+    if (rawDays is List && rawDays.isNotEmpty) {
+      final days = rawDays
+          .map((d) => _dayLabels[d.toString().toUpperCase()] ?? '')
+          .where((d) => d.isNotEmpty)
+          .toList();
+      if (days.isNotEmpty) {
+        labels.add('Ngày: ${days.join(', ')}');
+      }
+    }
+
+    final minSalary = _asDouble(filters['minSalary']);
+    final maxSalary = _asDouble(filters['maxSalary']);
+    final salaryType = filters['salaryType']?.toString();
+    final suffix = salaryType != null ? (_salarySuffix[salaryType] ?? '') : '';
+
+    if (minSalary != null && maxSalary != null) {
+      labels.add(
+        'Lương: ${_compactMoney(minSalary)}-${_compactMoney(maxSalary)}$suffix',
+      );
+    } else if (minSalary != null) {
+      labels.add('Lương ≥ ${_compactMoney(minSalary)}$suffix');
+    } else if (maxSalary != null) {
+      labels.add('Lương ≤ ${_compactMoney(maxSalary)}$suffix');
+    }
+
+    final cvRequired = filters['cvRequired'];
+    if (cvRequired == false) {
+      labels.add('Không cần CV');
+    } else if (cvRequired == true) {
+      labels.add('Yêu cầu CV');
+    }
+
+    final maxDistanceKm = _asDouble(filters['maxDistanceKm']);
+    if (maxDistanceKm != null) {
+      final text = maxDistanceKm % 1 == 0
+          ? maxDistanceKm.toInt().toString()
+          : maxDistanceKm.toStringAsFixed(1);
+      labels.add('Trong $text km');
+    }
+
+    final sort = filters['sort']?.toString();
+    if (sort == 'SALARY_DESC') {
+      labels.add('Lương cao nhất');
+    } else if (sort == 'SALARY_ASC') {
+      labels.add('Lương thấp → cao');
+    } else if (sort == 'DISTANCE') {
+      labels.add('Gần nhất');
+    }
+
+    return labels;
+  }
+
+  double? _asDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value);
+    return null;
+  }
+
+  int? _asInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
+  }
+
+  String _compactMoney(double value) {
+    if (value >= 1000000) {
+      final number = value / 1000000;
+      return '${number.toStringAsFixed(number % 1 == 0 ? 0 : 1)}tr';
+    }
+    if (value >= 1000) {
+      final number = value / 1000;
+      return '${number.toStringAsFixed(number % 1 == 0 ? 0 : 1)}k';
+    }
+    return value.round().toString();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final activeFilterLabels = _formatFilterLabels(_currentFilters);
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FB),
       appBar: AppBar(
@@ -196,6 +430,12 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
           ],
         ),
         actions: [
+          if (_turns.isNotEmpty || _currentFilters.isNotEmpty)
+            IconButton(
+              tooltip: 'Cuộc trò chuyện mới',
+              onPressed: _resetConversation,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           IconButton(
             tooltip: 'Thông tin trợ lý',
             onPressed: () => showDialog<void>(
@@ -203,8 +443,10 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
               builder: (context) => AlertDialog(
                 title: const Text('Chớp hỗ trợ gì?'),
                 content: const Text(
-                  'Chớp giúp bạn tìm công việc bằng dữ liệu việc làm hiện có trên JobLink. '
-                      'Chớp không trả lời chủ đề ngoài việc làm.',
+                  'Chớp giúp bạn tìm công việc từ dữ liệu thật trên JobLink '
+                      'theo vị trí, khu vực, ca làm, mức lương hoặc yêu cầu CV, '
+                      'có thể hiểu câu hỏi điều chỉnh nối tiếp và tư vấn nhanh '
+                      'mẹo hồ sơ/phỏng vấn. Chớp không trả lời chủ đề ngoài việc làm.',
                 ),
                 actions: [
                   TextButton(
@@ -230,6 +472,8 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
               itemBuilder: (context, index) => _buildTurn(_turns[index]),
             ),
           ),
+          if (activeFilterLabels.isNotEmpty)
+            _buildActiveFiltersBar(activeFilterLabels),
           if (_latestResult != null) _buildPinnedResults(_latestResult!),
           _buildComposer(),
         ],
@@ -261,7 +505,8 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Mình có thể giúp bạn tìm việc theo vị trí, khu vực, ca làm và mức lương. Chọn gợi ý hoặc nhập câu hỏi nhé.',
+          'Mô tả nhu cầu bằng tiếng Việt tự nhiên (vị trí, khu vực, ca làm, '
+              'mức lương, không cần CV...) hoặc hỏi nối tiếp để lọc lại kết quả.',
           style: TextStyle(
             fontSize: 14,
             height: 1.5,
@@ -332,12 +577,72 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        turn.loading
-                            ? 'Chớp đang tìm việc phù hợp…'
-                            : turn.answer,
-                        style: const TextStyle(fontSize: 14, height: 1.45),
-                      ),
+                      if (turn.loading)
+                        const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: _primary,
+                              ),
+                            ),
+                            SizedBox(width: 9),
+                            Flexible(
+                              child: Text(
+                                'Chớp đang phân tích và tìm việc…',
+                                style: TextStyle(fontSize: 14, height: 1.4),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          turn.answer,
+                          style: TextStyle(
+                            fontSize: 14,
+                            height: 1.45,
+                            color: turn.isError
+                                ? const Color(0xFFB91C1C)
+                                : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      if (!turn.loading && turn.relaxedSearch) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFFFDE68A),
+                            ),
+                          ),
+                          child: const Text(
+                            'Đã nới lỏng điều kiện để gợi ý việc gần nhất',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (!turn.loading && turn.filterLabels.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: turn.filterLabels
+                              .map((label) => _FilterBadge(label: label))
+                              .toList(),
+                        ),
+                      ],
                       if (turn.result case final result?
                       when result.items.isNotEmpty) ...[
                         const SizedBox(height: 14),
@@ -362,6 +667,44 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildActiveFiltersBar(List<String> labels) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFF),
+        border: Border(top: BorderSide(color: Colors.grey.shade200)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            const Icon(Icons.filter_alt_outlined, size: 16, color: _primary),
+            const SizedBox(width: 6),
+            for (final label in labels) ...[
+              _FilterBadge(label: label),
+              const SizedBox(width: 6),
+            ],
+            TextButton.icon(
+              onPressed: _sending ? null : _clearRememberedFilters,
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFDC2626),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 28),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.close_rounded, size: 14),
+              label: const Text(
+                'Xóa nhớ lọc',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -413,7 +756,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
                 textInputAction: TextInputAction.send,
                 onSubmitted: (_) => _submit(),
                 decoration: InputDecoration(
-                  hintText: 'Hỏi Chớp về công việc…',
+                  hintText: 'Hỏi Chớp về công việc hoặc mẹo CV…',
                   filled: true,
                   fillColor: const Color(0xFFF5F7FB),
                   contentPadding: const EdgeInsets.symmetric(
@@ -450,7 +793,36 @@ class _AssistantTurn {
   final String question;
   String answer = '';
   JobSearchResult? result;
+  List<String> filterLabels = const [];
+  bool relaxedSearch = false;
+  bool isError = false;
   bool loading = true;
+}
+
+class _FilterBadge extends StatelessWidget {
+  const _FilterBadge({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFDBEAFE)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF1D4ED8),
+        ),
+      ),
+    );
+  }
 }
 
 class _SuggestionChip extends StatelessWidget {
