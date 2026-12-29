@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/constants/api_constants.dart';
 import '../../models/employer_directory.dart';
 import '../../services/employer_directory_service.dart';
 import 'employer_detail_screen.dart';
@@ -23,6 +24,7 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
   final EmployerDirectoryService _service = EmployerDirectoryService();
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
+  int _requestSeq = 0;
 
   List<EmployerSummary> _employers = [];
   bool _loading = true;
@@ -47,6 +49,7 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
   }
 
   Future<void> _loadEmployers({bool showLoader = true}) async {
+    final requestId = ++_requestSeq;
     if (showLoader && mounted) {
       setState(() {
         _loading = true;
@@ -64,20 +67,18 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
         limit: 50,
       );
 
-      if (!mounted) return;
+      if (!mounted || requestId != _requestSeq) return;
       setState(() {
         _employers = result.items;
         _error = null;
+        _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestId != _requestSeq) return;
       setState(() {
         _error = _friendlyError(e);
+        _loading = false;
       });
-    } finally {
-      if (mounted) {
-        setState(() => _loading = false);
-      }
     }
   }
 
@@ -132,9 +133,18 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
               _loadEmployers();
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'rating', child: Text('Uy tín & Đánh giá cao')),
-              PopupMenuItem(value: 'jobs', child: Text('Đang tuyển nhiều')),
-              PopupMenuItem(value: 'newest', child: Text('Mới tham gia')),
+              PopupMenuItem(
+                value: 'rating',
+                child: Text('Uy tín & Đánh giá cao'),
+              ),
+              PopupMenuItem(
+                value: 'jobs',
+                child: Text('Đang tuyển nhiều'),
+              ),
+              PopupMenuItem(
+                value: 'newest',
+                child: Text('Mới tham gia'),
+              ),
             ],
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -168,15 +178,21 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
                   onChanged: _onSearchChanged,
                   decoration: InputDecoration(
                     hintText: 'Tìm tên công ty, cửa hàng, lĩnh vực...',
-                    hintStyle:
-                    TextStyle(color: Colors.grey.shade500, fontSize: 13.5),
-                    prefixIcon:
-                    const Icon(Icons.search_rounded, color: primaryColor),
+                    hintStyle: TextStyle(
+                      color: Colors.grey.shade500,
+                      fontSize: 13.5,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      color: primaryColor,
+                    ),
                     suffixIcon: _searchController.text.isEmpty
                         ? null
                         : IconButton(
                       onPressed: () {
+                        _debounce?.cancel();
                         _searchController.clear();
+                        setState(() {});
                         _loadEmployers(showLoader: false);
                       },
                       icon: const Icon(Icons.close_rounded, size: 19),
@@ -220,7 +236,8 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
                         selected: _employerType == 'COMPANY',
                         onSelected: (val) {
                           setState(
-                                  () => _employerType = val ? 'COMPANY' : null);
+                                () => _employerType = val ? 'COMPANY' : null,
+                          );
                           _loadEmployers();
                         },
                       ),
@@ -230,7 +247,8 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
                         selected: _employerType == 'INDIVIDUAL',
                         onSelected: (val) {
                           setState(
-                                  () => _employerType = val ? 'INDIVIDUAL' : null);
+                                () => _employerType = val ? 'INDIVIDUAL' : null,
+                          );
                           _loadEmployers();
                         },
                       ),
@@ -259,8 +277,11 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
                 padding: const EdgeInsets.all(24),
                 children: [
                   const SizedBox(height: 60),
-                  const Icon(Icons.cloud_off_rounded,
-                      size: 42, color: Colors.redAccent),
+                  const Icon(
+                    Icons.cloud_off_rounded,
+                    size: 42,
+                    color: Colors.redAccent,
+                  ),
                   const SizedBox(height: 12),
                   Text(_error!, textAlign: TextAlign.center),
                   const SizedBox(height: 14),
@@ -278,8 +299,11 @@ class _EmployerListScreenState extends State<EmployerListScreen> {
                 padding: const EdgeInsets.all(24),
                 children: [
                   const SizedBox(height: 60),
-                  Icon(Icons.apartment_rounded,
-                      size: 46, color: Colors.grey.shade400),
+                  Icon(
+                    Icons.apartment_rounded,
+                    size: 46,
+                    color: Colors.grey.shade400,
+                  ),
                   const SizedBox(height: 12),
                   const Text(
                     'Chưa tìm thấy nhà tuyển dụng phù hợp',
@@ -380,8 +404,8 @@ class _EmployerCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          employer.industry?.isNotEmpty == true
-                              ? '${employer.typeLabel} • ${employer.industry}'
+                          employer.industry?.trim().isNotEmpty == true
+                              ? '${employer.typeLabel} • ${employer.industry!.trim()}'
                               : employer.typeLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -393,8 +417,11 @@ class _EmployerCard extends StatelessWidget {
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            const Icon(Icons.star_rounded,
-                                size: 16, color: Color(0xFFF59E0B)),
+                            const Icon(
+                              Icons.star_rounded,
+                              size: 16,
+                              color: Color(0xFFF59E0B),
+                            ),
                             const SizedBox(width: 3),
                             Text(
                               employer.reviewCount > 0
@@ -425,8 +452,11 @@ class _EmployerCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Icon(Icons.location_on_outlined,
-                        size: 15, color: Colors.grey.shade500),
+                    Icon(
+                      Icons.location_on_outlined,
+                      size: 15,
+                      color: Colors.grey.shade500,
+                    ),
                     const SizedBox(width: 5),
                     Expanded(
                       child: Text(
@@ -449,8 +479,10 @@ class _EmployerCard extends StatelessWidget {
               Row(
                 children: [
                   Container(
-                    padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFEFF6FF),
                       borderRadius: BorderRadius.circular(8),
@@ -475,8 +507,11 @@ class _EmployerCard extends StatelessWidget {
                       ),
                     ),
                   const SizedBox(width: 4),
-                  const Icon(Icons.chevron_right_rounded,
-                      size: 18, color: Color(0xFF2563EB)),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: Color(0xFF2563EB),
+                  ),
                 ],
               ),
             ],
@@ -494,15 +529,19 @@ class _LogoBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (url != null && url!.trim().isNotEmpty) {
+    final resolvedUrl = ApiConstants.resolveUrl(url)?.trim();
+    if (resolvedUrl != null && resolvedUrl.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(14),
         child: Image.network(
-          url!,
+          resolvedUrl,
           width: 52,
           height: 52,
           fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _fallback(),
+          errorBuilder: (_, error, _) {
+            debugPrint('Load employer logo failed ($resolvedUrl): $error');
+            return _fallback();
+          },
         ),
       );
     }

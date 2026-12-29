@@ -175,7 +175,7 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
       _detail?.summary.logoUrl ??
           widget.initialSummary?.logoUrl ??
           summary.logoUrl,
-    );
+    )?.trim();
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -191,13 +191,18 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: resolvedLogoUrl != null
+                child: resolvedLogoUrl != null && resolvedLogoUrl.isNotEmpty
                     ? Image.network(
                   resolvedLogoUrl,
                   width: 64,
                   height: 64,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => _defaultLogo(),
+                  errorBuilder: (_, error, _) {
+                    debugPrint(
+                      'Load employer logo failed ($resolvedLogoUrl): $error',
+                    );
+                    return _defaultLogo();
+                  },
                 )
                     : _defaultLogo(),
               ),
@@ -229,8 +234,8 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color:
-                          const Color(0xFF15803D).withValues(alpha: 0.09),
+                          color: const Color(0xFF15803D)
+                              .withValues(alpha: 0.09),
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Row(
@@ -517,6 +522,17 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
               final avatarInitial = cleanName.isNotEmpty
                   ? cleanName.characters.first.toUpperCase()
                   : 'U';
+              final reviewerAvatarUrl = ApiConstants.resolveUrl(
+                review.workerAvatarUrl,
+              )?.trim();
+              final initialWidget = Text(
+                avatarInitial,
+                style: const TextStyle(
+                  color: primaryColor,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                ),
+              );
 
               return Container(
                 margin: const EdgeInsets.only(bottom: 12),
@@ -532,15 +548,20 @@ class _EmployerDetailScreenState extends State<EmployerDetailScreen> {
                       children: [
                         CircleAvatar(
                           radius: 16,
-                          backgroundColor: primaryColor.withValues(alpha: 0.12),
-                          child: Text(
-                            avatarInitial,
-                            style: const TextStyle(
-                              color: primaryColor,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
+                          backgroundColor:
+                          primaryColor.withValues(alpha: 0.12),
+                          child: reviewerAvatarUrl != null &&
+                              reviewerAvatarUrl.isNotEmpty
+                              ? ClipOval(
+                            child: Image.network(
+                              reviewerAvatarUrl,
+                              width: 32,
+                              height: 32,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => initialWidget,
                             ),
-                          ),
+                          )
+                              : initialWidget,
                         ),
                         const SizedBox(width: 9),
                         Expanded(

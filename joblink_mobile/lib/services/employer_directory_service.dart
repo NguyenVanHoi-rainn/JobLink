@@ -11,7 +11,7 @@ class EmployerDirectoryService {
     String? employerType,
     bool? verifiedOnly,
     double? minRating,
-    String sort = 'TRUST',
+    String sort = 'rating',
     int page = 1,
     int limit = 20,
   }) async {
@@ -23,7 +23,7 @@ class EmployerDirectoryService {
 
     final cleanKeyword = keyword?.trim();
     if (cleanKeyword != null && cleanKeyword.isNotEmpty) {
-      query['keyword'] = cleanKeyword;
+      query['q'] = cleanKeyword;
     }
 
     if (employerType != null && employerType.isNotEmpty) {
@@ -31,7 +31,7 @@ class EmployerDirectoryService {
     }
 
     if (verifiedOnly == true) {
-      query['verifiedOnly'] = true;
+      query['verifiedOnly'] = 'true';
     }
 
     if (minRating != null && minRating > 0) {
@@ -56,7 +56,9 @@ class EmployerDirectoryService {
         .where((e) => e.id.isNotEmpty)
         .toList();
 
-    final meta = container['meta'] is Map
+    final meta = container['pagination'] is Map
+        ? Map<String, dynamic>.from(container['pagination'] as Map)
+        : container['meta'] is Map
         ? Map<String, dynamic>.from(container['meta'] as Map)
         : container;
 

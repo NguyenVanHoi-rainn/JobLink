@@ -124,12 +124,16 @@ export class EmployersService {
     const search = query.q?.trim();
     const industry = query.industry?.trim();
     const verifiedOnly = query.verifiedOnly === 'true';
+    const minRating = query.minRating;
 
     const employers = await this.prisma.employerProfile.findMany({
       where: {
         user: {
           status: 'ACTIVE',
         },
+        ...(query.employerType && {
+          employerType: query.employerType,
+        }),
         ...(verifiedOnly && {
           verificationStatus: 'VERIFIED',
         }),
@@ -216,8 +220,16 @@ export class EmployersService {
       };
     });
 
+    const filtered =
+      minRating !== undefined
+        ? mapped.filter(
+            (emp) =>
+              emp.averageRating !== null && emp.averageRating >= minRating,
+          )
+        : mapped;
+
     const sortBy = query.sort ?? 'rating';
-    mapped.sort((a, b) => {
+    filtered.sort((a, b) => {
       if (sortBy === 'jobs') {
         if (b.activeJobsCount !== a.activeJobsCount) {
           return b.activeJobsCount - a.activeJobsCount;
@@ -239,9 +251,9 @@ export class EmployersService {
       return b.activeJobsCount - a.activeJobsCount;
     });
 
-    const total = mapped.length;
+    const total = filtered.length;
     const skip = (page - 1) * limit;
-    const items = mapped.slice(skip, skip + limit);
+    const items = filtered.slice(skip, skip + limit);
 
     return {
       items,

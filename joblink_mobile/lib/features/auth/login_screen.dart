@@ -8,6 +8,7 @@ import '../employer/employer_home_screen.dart';
 import '../worker/worker_home_screen.dart';
 import 'phone_login_screen.dart';
 import 'register_screen.dart';
+import 'forgot_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -428,9 +429,18 @@ class _LoginScreenState extends State<LoginScreen> {
                             Align(
                               alignment: Alignment.centerRight,
                               child: TextButton(
-                                onPressed: () {
-                                  _showMessage(
-                                    'Chức năng quên mật khẩu sẽ được bổ sung sau.',
+                                onPressed: _loading
+                                    ? null
+                                    : () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          ForgotPasswordScreen(
+                                            initialEmail:
+                                            _emailController.text.trim(),
+                                          ),
+                                    ),
                                   );
                                 },
                                 child: const Text(

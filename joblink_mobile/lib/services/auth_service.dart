@@ -41,6 +41,32 @@ class PhoneOtpSendResult {
   });
 }
 
+class ForgotPasswordSendResult {
+  final String message;
+  final int expiresInSeconds;
+  final int resendAfterSeconds;
+  final String? devOtp;
+
+  const ForgotPasswordSendResult({
+    required this.message,
+    required this.expiresInSeconds,
+    required this.resendAfterSeconds,
+    this.devOtp,
+  });
+}
+
+class VerifyResetOtpResult {
+  final String message;
+  final String resetToken;
+  final int expiresInSeconds;
+
+  const VerifyResetOtpResult({
+    required this.message,
+    required this.resetToken,
+    required this.expiresInSeconds,
+  });
+}
+
 class AuthService {
   final Dio _dio = ApiClient.dio;
 
@@ -201,6 +227,61 @@ class AuthService {
     return token != null && token.isNotEmpty;
   }
 
+  Future<ForgotPasswordSendResult> forgotPassword({
+    required String email,
+  }) async {
+    final response = await _dio.post(
+      '/auth/forgot-password',
+      data: {'email': email.trim()},
+    );
+
+    final data = Map<String, dynamic>.from(response.data);
+
+    return ForgotPasswordSendResult(
+      message: data['message']?.toString() ?? 'Đã gửi yêu cầu đặt lại mật khẩu',
+      expiresInSeconds: (data['expiresInSeconds'] as num?)?.toInt() ?? 300,
+      resendAfterSeconds: (data['resendAfterSeconds'] as num?)?.toInt() ?? 60,
+      devOtp: data['devOtp']?.toString(),
+    );
+  }
+
+  Future<VerifyResetOtpResult> verifyPasswordResetOtp({
+    required String email,
+    required String otp,
+  }) async {
+    final response = await _dio.post(
+      '/auth/forgot-password/verify-otp',
+      data: {
+        'email': email.trim(),
+        'otp': otp.trim(),
+      },
+    );
+
+    final data = Map<String, dynamic>.from(response.data);
+
+    return VerifyResetOtpResult(
+      message: data['message']?.toString() ?? 'Xác thực OTP thành công',
+      resetToken: data['resetToken']?.toString() ?? '',
+      expiresInSeconds: (data['expiresInSeconds'] as num?)?.toInt() ?? 600,
+    );
+  }
+
+  Future<String> resetPassword({
+    required String resetToken,
+    required String newPassword,
+  }) async {
+    final response = await _dio.post(
+      '/auth/reset-password',
+      data: {
+        'resetToken': resetToken,
+        'newPassword': newPassword,
+      },
+    );
+
+    final data = Map<String, dynamic>.from(response.data);
+    return data['message']?.toString() ?? 'Đặt lại mật khẩu thành công.';
+  }
+
   Future<void> logout() async {
     await PushNotificationService.instance.unregisterCurrentToken();
     try {
@@ -221,4 +302,6 @@ class AuthService {
 
     return getMe();
   }
+
+
 }

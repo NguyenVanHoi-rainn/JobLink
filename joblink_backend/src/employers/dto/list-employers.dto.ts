@@ -1,5 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class ListEmployersDto {
   @IsOptional()
@@ -7,12 +15,23 @@ export class ListEmployersDto {
   q?: string;
 
   @IsOptional()
+  @IsIn(['COMPANY', 'INDIVIDUAL'])
+  employerType?: 'COMPANY' | 'INDIVIDUAL';
+
+  @IsOptional()
   @IsString()
   industry?: string;
 
   @IsOptional()
-  @IsString()
-  verifiedOnly?: string;
+  @IsIn(['true', 'false'])
+  verifiedOnly?: 'true' | 'false';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(5)
+  minRating?: number;
 
   @IsOptional()
   @IsIn(['rating', 'jobs', 'newest'])

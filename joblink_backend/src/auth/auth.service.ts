@@ -24,6 +24,11 @@ import {
 import { SendPhoneOtpDto } from './dto/send-phone-otp.dto.js';
 import { VerifyPhoneOtpDto } from './dto/verify-phone-otp.dto.js';
 import { normalizeVnPhone } from './utils/phone.util.js';
+import {
+  ForgotPasswordDto,
+  ResetPasswordDto,
+  VerifyResetOtpDto,
+} from './dto/password-reset.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -33,6 +38,7 @@ export class AuthService {
   private readonly otpTtlMs = 5 * 60 * 1000;        // 5 phút
   private readonly otpCooldownMs = 60 * 1000;       // 60 giây gửi lại
   private readonly otpMaxAttempts = 5;
+  private readonly resetTokenTtlMs = 10 * 60 * 1000; // 10 phút sau khi xác thực OTP
 
   constructor(
     private readonly prisma: PrismaService,
@@ -543,6 +549,262 @@ export class AuthService {
     }
 
     return null;
+  }
+
+  // ==================== QUÊN MẬT KHẨU (EMAIL) ====================
+
+  async forgotPassword(dto: ForgotPasswordDto) {
+    const email = dto.email.trim().toLowerCase();
+    const isDevOtp = process.env.OTP_DEV_MODE === 'true';
+
+    // Chống spam gửi liên tục
+    const latestOtp = await this.prisma.passwordResetOtp.findFirst({
+      where: { email },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (latestOtp) {
+      const elapsedMs = Date.now() - latestOtp.createdAt.getTime();
+      if (elapsedMs < this.otpCooldownMs) {
+        const retryAfter = Math.ceil((this.otpCooldownMs - elapsedMs) / 1000);
+        throw new HttpException(
+          `Vui lòng chờ ${retryAfter} giây trước khi gửi lại mã OTP`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true, status: true },
+    });
+
+    const neutralMessage =
+      'Nếu email tồn tại trên hệ thống, mã xác thực 6 chữ số đã được gửi.';
+
+    if (!user) {
+      if (isDevOtp) {
+        this.logger.warn(
+          `[DEV RESET OTP] Không tìm thấy tài khoản với email: ${email}`,
+        );
+      }
+      return {
+        message: neutralMessage,
+        expiresInSeconds: this.otpTtlMs / 1000,
+        resendAfterSeconds: this.otpCooldownMs / 1000,
+      };
+    }
+
+    if (user.status === 'LOCKED') {
+      if (isDevOtp) {
+        throw new UnauthorizedException('Tài khoản đã bị khóa');
+      }
+      return {
+        message: neutralMessage,
+        expiresInSeconds: this.otpTtlMs / 1000,
+        resendAfterSeconds: this.otpCooldownMs / 1000,
+      };
+    }
+
+    const otp = randomInt(100000, 1000000).toString();
+    const codeHash = await bcrypt.hash(otp, 10);
+    const expiresAt = new Date(Date.now() + this.otpTtlMs);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.passwordResetOtp.updateMany({
+        where: { email, consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+
+      await tx.passwordResetOtp.create({
+        data: {
+          userId: user.id,
+          email,
+          codeHash,
+          expiresAt,
+        },
+      });
+    });
+
+    // TODO (production): gửi OTP qua SMTP / Resend / Brevo tại đây
+    if (isDevOtp) {
+      this.logger.warn(`[DEV RESET OTP] ${email} => ${otp}`);
+    } else {
+      this.logger.log(`Đã phát sinh OTP đặt lại mật khẩu cho ${email}`);
+    }
+
+    return {
+      message: isDevOtp
+        ? 'Đã tạo mã OTP đặt lại mật khẩu thử nghiệm (chế độ dev)'
+        : neutralMessage,
+      expiresInSeconds: this.otpTtlMs / 1000,
+      resendAfterSeconds: this.otpCooldownMs / 1000,
+      ...(isDevOtp ? { devOtp: otp } : {}),
+    };
+  }
+
+  async verifyPasswordResetOtp(dto: VerifyResetOtpDto) {
+    const email = dto.email.trim().toLowerCase();
+
+    const record = await this.prisma.passwordResetOtp.findFirst({
+      where: {
+        email,
+        consumedAt: null,
+        verifiedAt: null,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!record) {
+      throw new UnauthorizedException(
+        'Chưa có mã OTP hợp lệ. Vui lòng yêu cầu gửi mã mới.',
+      );
+    }
+
+    if (record.expiresAt.getTime() < Date.now()) {
+      throw new UnauthorizedException('Mã OTP đã hết hạn. Vui lòng gửi lại.');
+    }
+
+    if (record.attempts >= this.otpMaxAttempts) {
+      throw new UnauthorizedException(
+        'Bạn đã nhập sai quá số lần cho phép. Vui lòng gửi lại mã OTP mới.',
+      );
+    }
+
+    const matched = await bcrypt.compare(dto.otp.trim(), record.codeHash);
+
+    if (!matched) {
+      await this.prisma.passwordResetOtp.update({
+        where: { id: record.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new UnauthorizedException('Mã OTP không chính xác');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: record.userId },
+      select: { id: true, status: true },
+    });
+
+    if (!user || user.status === 'LOCKED') {
+      throw new UnauthorizedException('Tài khoản không khả dụng hoặc đã bị khóa');
+    }
+
+    const claimed = await this.prisma.passwordResetOtp.updateMany({
+      where: {
+        id: record.id,
+        consumedAt: null,
+        verifiedAt: null,
+        expiresAt: { gt: new Date() },
+        attempts: { lt: this.otpMaxAttempts },
+      },
+      data: {
+        verifiedAt: new Date(),
+        expiresAt: new Date(Date.now() + this.resetTokenTtlMs),
+      },
+    });
+
+    if (claimed.count !== 1) {
+      throw new UnauthorizedException('Mã OTP đã được sử dụng hoặc đã hết hạn');
+    }
+
+    const resetToken = await this.jwtService.signAsync(
+      {
+        sub: user.id,
+        otpId: record.id,
+        purpose: 'PASSWORD_RESET',
+      },
+      {
+        secret: this.getResetTokenSecret(),
+        expiresIn: '10m',
+      },
+    );
+
+    return {
+      message: 'Xác thực OTP thành công',
+      resetToken,
+      expiresInSeconds: this.resetTokenTtlMs / 1000,
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    let payload: { sub?: string; otpId?: string; purpose?: string };
+    try {
+      payload = await this.jwtService.verifyAsync(dto.resetToken, {
+        secret: this.getResetTokenSecret(),
+      });
+    } catch {
+      throw new UnauthorizedException(
+        'Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.',
+      );
+    }
+
+    if (
+      payload.purpose !== 'PASSWORD_RESET' ||
+      !payload.sub ||
+      !payload.otpId
+    ) {
+      throw new UnauthorizedException('Token đặt lại mật khẩu không hợp lệ');
+    }
+
+    const userId = payload.sub;
+    const otpId = payload.otpId;
+    const passwordHash = await bcrypt.hash(dto.newPassword, 10);
+
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.passwordResetOtp.updateMany({
+        where: {
+          id: otpId,
+          userId,
+          verifiedAt: { not: null },
+          consumedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        data: { consumedAt: new Date() },
+      });
+
+      if (claimed.count !== 1) {
+        throw new UnauthorizedException(
+          'Phiên đặt lại mật khẩu đã được sử dụng hoặc đã hết hạn.',
+        );
+      }
+
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true, status: true },
+      });
+
+      if (!user || user.status === 'LOCKED') {
+        throw new UnauthorizedException(
+          'Tài khoản không khả dụng hoặc đã bị khóa',
+        );
+      }
+
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash },
+      });
+
+      // Vô hiệu hóa mọi OTP đặt lại mật khẩu còn mở của tài khoản này
+      await tx.passwordResetOtp.updateMany({
+        where: { userId: user.id, consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+    });
+
+    return {
+      message: 'Đặt lại mật khẩu thành công.',
+    };
+  }
+
+  private getResetTokenSecret(): string {
+    const explicit = process.env.JWT_RESET_SECRET?.trim();
+    if (explicit) return explicit;
+    const base = process.env.JWT_SECRET?.trim();
+    if (!base) {
+      throw new InternalServerErrorException('Backend chưa cấu hình JWT_SECRET');
+    }
+    return `${base}:password-reset`;
   }
 
   private async generateToken(

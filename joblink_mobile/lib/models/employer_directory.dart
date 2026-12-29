@@ -60,16 +60,22 @@ class EmployerSummary {
     final countMap = json['_count'] is Map
         ? Map<String, dynamic>.from(json['_count'] as Map)
         : const <String, dynamic>{};
+    final ratingSummary = json['ratingSummary'] is Map
+        ? Map<String, dynamic>.from(json['ratingSummary'] as Map)
+        : const <String, dynamic>{};
 
+    final rawCompanyName = json['companyName']?.toString().trim();
+    final rawContactName = json['contactName']?.toString().trim();
     final rawLogo = json['logoUrl']?.toString().trim();
     final rawAvatar = json['avatarUrl']?.toString().trim();
 
     return EmployerSummary(
       id: json['id']?.toString() ?? '',
-      companyName:
-      json['companyName']?.toString().trim().isNotEmpty == true
-          ? json['companyName'].toString().trim()
-          : (json['contactName']?.toString().trim() ?? 'Nhà tuyển dụng'),
+      companyName: (rawCompanyName != null && rawCompanyName.isNotEmpty)
+          ? rawCompanyName
+          : (rawContactName != null && rawContactName.isNotEmpty
+          ? rawContactName
+          : 'Nhà tuyển dụng'),
       contactName: json['contactName']?.toString(),
       employerType: json['employerType']?.toString(),
       logoUrl: (rawLogo != null && rawLogo.isNotEmpty)
@@ -85,13 +91,25 @@ class EmployerSummary {
       verificationLabel: json['verificationLabel']?.toString(),
       responseRate: _toDouble(json['responseRate']),
       avgResponseMinutes: _toInt(json['avgResponseMinutes']),
-      averageRating:
-      _toDouble(json['averageRating'] ?? json['ratingAvg']) ?? 0.0,
-      reviewCount:
-      _toInt(json['reviewCount'] ?? json['totalReviews'] ?? countMap['reviews']) ??
+      averageRating: _toDouble(
+        json['averageRating'] ??
+            json['ratingAvg'] ??
+            ratingSummary['averageRating'],
+      ) ??
+          0.0,
+      reviewCount: _toInt(
+        json['reviewCount'] ??
+            json['totalReviews'] ??
+            ratingSummary['totalReviews'] ??
+            countMap['reviews'],
+      ) ??
           0,
-      activeJobCount:
-      _toInt(json['activeJobCount'] ?? countMap['jobs']) ?? 0,
+      activeJobCount: _toInt(
+        json['activeJobCount'] ??
+            json['activeJobsCount'] ??
+            countMap['jobs'],
+      ) ??
+          0,
     );
   }
 }
@@ -126,21 +144,28 @@ class EmployerReviewItem {
   }
 
   factory EmployerReviewItem.fromJson(Map<String, dynamic> json) {
-    final worker = json['worker'] is Map
-        ? Map<String, dynamic>.from(json['worker'] as Map)
+    final rawReviewer = json['worker'] is Map
+        ? json['worker']
+        : (json['reviewer'] is Map ? json['reviewer'] : null);
+    final worker = rawReviewer is Map
+        ? Map<String, dynamic>.from(rawReviewer)
         : const <String, dynamic>{};
     final job = json['job'] is Map
         ? Map<String, dynamic>.from(json['job'] as Map)
         : const <String, dynamic>{};
 
+    final rawName = worker['fullName']?.toString().trim();
+    final rawAvatar = worker['avatarUrl']?.toString().trim();
+
     return EmployerReviewItem(
       id: json['id']?.toString() ?? '',
       rating: (_toInt(json['rating']) ?? 5).clamp(1, 5),
       comment: json['comment']?.toString(),
-      workerName: worker['fullName']?.toString().trim().isNotEmpty == true
-          ? worker['fullName'].toString().trim()
+      workerName: (rawName != null && rawName.isNotEmpty)
+          ? rawName
           : 'Ứng viên JobLink',
-      workerAvatarUrl: worker['avatarUrl']?.toString(),
+      workerAvatarUrl:
+      (rawAvatar != null && rawAvatar.isNotEmpty) ? rawAvatar : null,
       jobTitle: job['title']?.toString(),
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'].toString())
@@ -192,12 +217,20 @@ class EmployerDetail {
     json['reviews'] is List ? json['reviews'] as List : const [];
     final reviews = rawReviews
         .whereType()
-        .map((item) =>
-        EmployerReviewItem.fromJson(Map<String, dynamic>.from(item)))
+        .map(
+          (item) =>
+          EmployerReviewItem.fromJson(Map<String, dynamic>.from(item)),
+    )
         .toList();
 
     final breakdown = <int, int>{1: 0, 2: 0, 3: 0, 4: 0, 5: 0};
-    final rawBreakdown = json['ratingBreakdown'] ?? json['starCounts'];
+    final ratingSummary = json['ratingSummary'] is Map
+        ? Map<String, dynamic>.from(json['ratingSummary'] as Map)
+        : const <String, dynamic>{};
+    final rawBreakdown =
+        json['ratingBreakdown'] ??
+            json['starCounts'] ??
+            ratingSummary['distribution'];
     if (rawBreakdown is Map) {
       for (final entry in rawBreakdown.entries) {
         final star = int.tryParse(entry.key.toString());
