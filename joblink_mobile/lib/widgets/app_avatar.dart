@@ -10,6 +10,7 @@ class AppAvatar extends StatelessWidget {
     this.fallbackIcon = Icons.person_rounded,
     this.backgroundColor,
     this.iconColor,
+    this.preferIcon,
   });
 
   final String? imageUrl;
@@ -19,9 +20,14 @@ class AppAvatar extends StatelessWidget {
   final Color? backgroundColor;
   final Color? iconColor;
 
+  final bool? preferIcon;
+
   @override
   Widget build(BuildContext context) {
-    final resolvedUrl = ApiConstants.resolveUrl(imageUrl);
+    final rawResolved = ApiConstants.resolveUrl(imageUrl)?.trim();
+    final resolvedUrl = (rawResolved != null && rawResolved.isNotEmpty)
+        ? rawResolved
+        : null;
     final bgColor = backgroundColor ?? const Color(0xFFEFF6FF);
     final fgColor = iconColor ?? const Color(0xFF2563EB);
 
@@ -30,13 +36,9 @@ class AppAvatar extends StatelessWidget {
         ? trimmedName.characters.first.toUpperCase()
         : null;
 
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: bgColor,
-      backgroundImage: resolvedUrl != null ? NetworkImage(resolvedUrl) : null,
-      onBackgroundImageError: resolvedUrl != null ? (_, _) {} : null,
-      child: resolvedUrl == null
-          ? (initial != null
+    final bool useIcon = preferIcon ?? (fallbackIcon != Icons.person_rounded);
+    final Widget fallback = Center(
+      child: (!useIcon && initial != null)
           ? Text(
         initial,
         style: TextStyle(
@@ -45,8 +47,30 @@ class AppAvatar extends StatelessWidget {
           fontSize: radius * 0.78,
         ),
       )
-          : Icon(fallbackIcon, color: fgColor, size: radius * 1.05))
-          : null,
+          : Icon(fallbackIcon, color: fgColor, size: radius * 1.05),
+    );
+
+    final diameter = radius * 2;
+
+    return SizedBox.square(
+      dimension: diameter,
+      child: ClipOval(
+        child: ColoredBox(
+          color: bgColor,
+          child: resolvedUrl == null
+              ? fallback
+              : Image.network(
+            resolvedUrl,
+            width: diameter,
+            height: diameter,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            loadingBuilder: (context, child, loadingProgress) =>
+            loadingProgress == null ? child : fallback,
+            errorBuilder: (context, error, stackTrace) => fallback,
+          ),
+        ),
+      ),
     );
   }
 }

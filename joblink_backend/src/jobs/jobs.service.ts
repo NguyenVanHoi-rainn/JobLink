@@ -821,6 +821,12 @@ export class JobsService {
       throw new BadRequestException('Tin tuyển dụng đang bị Admin ẩn');
     }
 
+    if (dto.headcount !== undefined && dto.headcount < 1) {
+      throw new BadRequestException(
+        'Số lượng cần tuyển phải lớn hơn hoặc bằng 1',
+      );
+    }
+
     const unsafeReason = this.detectUnsafeJobContent(
       dto.title ?? job.title,
       dto.description ?? job.description,
@@ -902,7 +908,16 @@ export class JobsService {
       );
     }
 
+    const parseDateKey = (value?: Date | string | null) => {
+      if (!value) return null;
+      const d = new Date(value);
+      return Number.isNaN(d.getTime())
+        ? String(value)
+        : d.toISOString().slice(0, 10);
+    };
+
     return this.prisma.$transaction(async (tx) => {
+      // Update trước để giữ row lock trên jobs trong transaction, chống race với thao tác duyệt đơn
       const updatedJob = await tx.job.update({
         where: {
           id: jobId,
@@ -911,66 +926,51 @@ export class JobsService {
           ...(dto.title !== undefined && {
             title: dto.title.trim(),
           }),
-
           ...(dto.description !== undefined && {
             description: dto.description.trim(),
           }),
-
           ...(dto.requirements !== undefined && {
             requirements:
               dto.requirements === null
                 ? null
                 : this.normalizeNullableText(dto.requirements),
           }),
-
           ...(dto.categoryId !== undefined && {
             categoryId: dto.categoryId,
           }),
-
           ...(dto.salary !== undefined && {
             salary: dto.salary,
           }),
-
           ...(dto.salaryType !== undefined && {
             salaryType: dto.salaryType,
           }),
-
           ...(dto.location !== undefined && {
             location: dto.location.trim(),
           }),
-
           ...(dto.latitude !== undefined && {
             latitude: dto.latitude,
           }),
-
           ...(dto.longitude !== undefined && {
             longitude: dto.longitude,
           }),
-
           ...(dto.shiftType !== undefined && {
             shiftType: dto.shiftType,
           }),
-
           ...(dto.startTime !== undefined && {
             startTime: this.timeStringToDate(dto.startTime),
           }),
-
           ...(dto.endTime !== undefined && {
             endTime: this.timeStringToDate(dto.endTime),
           }),
-
           ...(dto.workDays !== undefined && {
             workDays: dto.workDays,
           }),
-
           ...(dto.cvRequired !== undefined && {
             cvRequired: dto.cvRequired,
           }),
-
           ...(dto.deadline !== undefined && {
             deadline: dto.deadline === null ? null : new Date(dto.deadline),
           }),
-
           ...(dto.workType !== undefined && { workType: dto.workType }),
           ...(dto.flexibleSchedule !== undefined && {
             flexibleSchedule: dto.flexibleSchedule,
@@ -989,7 +989,6 @@ export class JobsService {
           }),
           ...(dto.benefits !== undefined && { benefits: dto.benefits }),
           ...(dto.headcount !== undefined && { headcount: dto.headcount }),
-
           ...(ext.hireMode !== undefined && { hireMode: ext.hireMode }),
           ...(ext.shiftSelectionMode !== undefined && {
             shiftSelectionMode: ext.shiftSelectionMode,
@@ -1012,45 +1011,146 @@ export class JobsService {
         },
       });
 
-      // Cập nhật danh sách chi nhánh nếu truyền mới
+      if (updatedJob.headcount < updatedJob.acceptedCount) {
+        throw new BadRequestException(
+          `Không thể giảm số lượng cần tuyển xuống thấp hơn số ứng viên đã nhận (${updatedJob.acceptedCount})`,
+        );
+      }
+
+      if (
+        updatedJob.status === 'FULL' &&
+        updatedJob.headcount > updatedJob.acceptedCount &&
+        (!updatedJob.deadline || updatedJob.deadline > new Date())
+      ) {
+        await tx.job.update({
+          where: { id: jobId },
+          data: { status: 'PUBLISHED' },
+        });
+      } else if (
+        updatedJob.status === 'PUBLISHED' &&
+        updatedJob.autoCloseWhenFull &&
+        updatedJob.acceptedCount >= updatedJob.headcount
+      ) {
+        await tx.job.update({
+          where: { id: jobId },
+          data: { status: 'FULL' },
+        });
+      }
+
+      const applicationCount = await tx.application.count({
+        where: { jobId },
+      });
+
+      // Cập nhật chi nhánh an toàn (không xóa trắng nếu đã có đơn ứng tuyển)
       if (ext.branches !== undefined) {
-        await tx.jobBranch.deleteMany({ where: { jobId } });
-        if (ext.branches.length > 0) {
-          await tx.jobBranch.createMany({
-            data: ext.branches.map((b) => ({
-              jobId,
-              branchName: b.branchName.trim(),
-              address: b.address.trim(),
-              latitude: b.latitude,
-              longitude: b.longitude,
-              headcount: b.headcount ?? updatedJob.headcount,
-            })),
+        if (applicationCount === 0) {
+          await tx.jobBranch.deleteMany({ where: { jobId } });
+          if (ext.branches.length > 0) {
+            await tx.jobBranch.createMany({
+              data: ext.branches.map((b) => ({
+                jobId,
+                branchName: b.branchName.trim(),
+                address: b.address.trim(),
+                latitude: b.latitude,
+                longitude: b.longitude,
+                headcount: b.headcount ?? updatedJob.headcount,
+              })),
+            });
+          }
+        } else {
+          const existingBranches = await tx.jobBranch.findMany({
+            where: { jobId },
           });
+          // Fallback về job.headcount cũ để không báo lỗi giả khi tăng headcount tin mà không sửa chi nhánh
+          const normalizeBranch = (b: {
+            branchName: string;
+            address: string;
+            latitude: any;
+            longitude: any;
+            headcount?: number;
+          }) =>
+            JSON.stringify([
+              b.branchName.trim(),
+              b.address.trim(),
+              Number(b.latitude).toFixed(6),
+              Number(b.longitude).toFixed(6),
+              b.headcount ?? job.headcount,
+            ]);
+
+          const oldSig = existingBranches.map(normalizeBranch).sort().join('|');
+          const newSig = ext.branches.map(normalizeBranch).sort().join('|');
+          if (oldSig !== newSig) {
+            throw new BadRequestException(
+              'Tin đã có ứng viên ứng tuyển, không thể xóa hoặc thay đổi danh sách chi nhánh.',
+            );
+          }
         }
       }
 
-      // Cập nhật danh sách ca làm việc nếu truyền mới
+      // Cập nhật ca làm việc an toàn (không xóa trắng nếu đã có đơn ứng tuyển)
       if (ext.shifts !== undefined) {
-        await tx.jobShift.deleteMany({ where: { jobId } });
-        if (ext.shifts.length > 0) {
-          await tx.jobShift.createMany({
-            data: ext.shifts.map((s) => ({
-              jobId,
-              label: s.label.trim(),
-              dayOfWeek: (s.dayOfWeek as any) ?? null,
-              shiftDate: s.shiftDate ? new Date(s.shiftDate) : null,
-              startMinute: s.startMinute,
-              endMinute: s.endMinute,
-              headcount: s.headcount ?? updatedJob.headcount,
-            })),
+        if (applicationCount === 0) {
+          await tx.jobShift.deleteMany({ where: { jobId } });
+          if (ext.shifts.length > 0) {
+            await tx.jobShift.createMany({
+              data: ext.shifts.map((s) => ({
+                jobId,
+                label: s.label.trim(),
+                dayOfWeek: (s.dayOfWeek as any) ?? null,
+                shiftDate: s.shiftDate ? new Date(s.shiftDate) : null,
+                startMinute: s.startMinute,
+                endMinute: s.endMinute,
+                headcount: s.headcount ?? updatedJob.headcount,
+              })),
+            });
+          }
+        } else {
+          const existingShifts = await tx.jobShift.findMany({
+            where: { jobId },
           });
+          // Fallback về job.headcount cũ để không báo lỗi giả khi tăng headcount tin mà không sửa ca
+          const normalizeShift = (s: {
+            label: string;
+            dayOfWeek?: string | null;
+            shiftDate?: Date | string | null;
+            startMinute: number;
+            endMinute: number;
+            headcount?: number;
+          }) =>
+            JSON.stringify([
+              s.label.trim(),
+              s.dayOfWeek ?? null,
+              parseDateKey(s.shiftDate),
+              Number(s.startMinute),
+              Number(s.endMinute),
+              s.headcount ?? job.headcount,
+            ]);
+
+          const oldSig = existingShifts.map(normalizeShift).sort().join('|');
+          const newSig = ext.shifts.map(normalizeShift).sort().join('|');
+          if (oldSig !== newSig) {
+            throw new BadRequestException(
+              'Tin đã có ứng viên ứng tuyển, không thể xóa hoặc thay đổi danh sách ca làm.',
+            );
+          }
         }
       }
 
+      // Giữ lại kỹ năng cũ nếu client chỉ gửi thêm customSkills mà không gửi skillIds
       if (dto.skillIds !== undefined || dto.customSkills !== undefined) {
+        const baseSkillIds =
+          dto.skillIds !== undefined
+            ? dto.skillIds
+            : (
+                await tx.jobSkill.findMany({
+                  where: { jobId },
+                  select: { skillId: true },
+                })
+              ).map((js) => js.skillId);
+
         const allSkillIds = await this.resolveSkillIds(
           tx,
-          dto.skillIds ?? [],
+          baseSkillIds,
           dto.customSkills ?? [],
           dto.categoryId ?? job.categoryId,
         );
@@ -1068,6 +1168,75 @@ export class JobsService {
               skillId,
             })),
           });
+        }
+      }
+
+      // Gửi thông báo cho ứng viên đang liên quan nếu thay đổi thông tin cốt lõi
+      if (applicationCount > 0) {
+        const changedFields: string[] = [];
+        const prevSalary = job.salary === null ? null : Number(job.salary);
+        const nextSalary =
+          dto.salary === undefined || dto.salary === null
+            ? null
+            : Number(dto.salary);
+        if (dto.salary !== undefined && nextSalary !== prevSalary) {
+          changedFields.push('mức lương');
+        }
+        if (dto.salaryType !== undefined && dto.salaryType !== job.salaryType) {
+          changedFields.push('đơn vị tính lương');
+        }
+        if (dto.location !== undefined && dto.location.trim() !== job.location) {
+          changedFields.push('địa điểm làm việc');
+        }
+        const prevStart = job.startTime
+          ? this.formatTimeValue(job.startTime)
+          : null;
+        const prevEnd = job.endTime ? this.formatTimeValue(job.endTime) : null;
+        if (
+          (dto.startTime !== undefined && dto.startTime !== prevStart) ||
+          (dto.endTime !== undefined && dto.endTime !== prevEnd)
+        ) {
+          changedFields.push('khung giờ làm việc');
+        }
+        if (
+          dto.workDays !== undefined &&
+          [...dto.workDays].sort().join(',') !==
+            [...job.workDays].sort().join(',')
+        ) {
+          changedFields.push('ngày làm việc');
+        }
+
+        if (changedFields.length > 0) {
+          const activeApps = await tx.application.findMany({
+            where: {
+              jobId,
+              status: {
+                in: [
+                  'APPLIED',
+                  'REVIEWING',
+                  'SHORTLISTED',
+                  'WAITLIST',
+                  'ACCEPTED',
+                ],
+              },
+            },
+            select: {
+              worker: { select: { userId: true } },
+            },
+          });
+
+          if (activeApps.length > 0) {
+            await tx.notification.createMany({
+              data: activeApps.map((app) => ({
+                userId: app.worker.userId,
+                title: 'Tin tuyển dụng có cập nhật mới',
+                content: `Công việc "${updatedJob.title}" vừa thay đổi: ${changedFields.join(', ')}. Vui lòng kiểm tra lại nếu cần.`,
+                type: 'JOB_UPDATED',
+                referenceType: 'JOB',
+                referenceId: jobId,
+              })),
+            });
+          }
         }
       }
 
@@ -1111,30 +1280,88 @@ export class JobsService {
   async closeJob(userId: string, jobId: string) {
     const employer = await this.getEmployer(userId);
 
-    const job = await this.prisma.job.findFirst({
-      where: {
-        id: jobId,
-        employerId: employer.id,
-      },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const job = await tx.job.findFirst({
+        where: {
+          id: jobId,
+          employerId: employer.id,
+        },
+      });
 
-    if (!job) {
-      throw new NotFoundException('Không tìm thấy tin tuyển dụng');
-    }
+      if (!job) {
+        throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+      }
 
-    if (job.status !== 'PUBLISHED' && job.status !== 'FULL') {
-      throw new BadRequestException(
-        'Chỉ tin đang PUBLISHED hoặc FULL mới có thể đóng',
-      );
-    }
+      if (job.status !== 'PUBLISHED' && job.status !== 'FULL') {
+        throw new BadRequestException(
+          'Chỉ tin đang PUBLISHED hoặc FULL mới có thể đóng',
+        );
+      }
 
-    return this.prisma.job.update({
-      where: {
-        id: jobId,
-      },
-      data: {
-        status: 'CLOSED',
-      },
+      const closedResult = await tx.job.updateMany({
+        where: {
+          id: jobId,
+          status: { in: ['PUBLISHED', 'FULL'] },
+        },
+        data: {
+          status: 'CLOSED',
+        },
+      });
+
+      if (closedResult.count === 0) {
+        throw new BadRequestException(
+          'Tin tuyển dụng đã được đóng hoặc thay đổi trạng thái',
+        );
+      }
+
+      const closedJob = await tx.job.findUnique({ where: { id: jobId } });
+
+      const pendingApplications = await tx.application.findMany({
+        where: {
+          jobId,
+          status: {
+            in: ['APPLIED', 'REVIEWING', 'SHORTLISTED', 'WAITLIST'],
+          },
+        },
+        select: {
+          id: true,
+          worker: {
+            select: { userId: true },
+          },
+        },
+      });
+
+      if (pendingApplications.length > 0) {
+        await tx.application.updateMany({
+          where: {
+            id: { in: pendingApplications.map((a) => a.id) },
+            status: {
+              in: ['APPLIED', 'REVIEWING', 'SHORTLISTED', 'WAITLIST'],
+            },
+          },
+          data: {
+            status: 'REJECTED',
+            waitlistRank: null,
+            offerExpiresAt: null,
+          },
+        });
+
+        await tx.notification.createMany({
+          data: pendingApplications.map((app) => ({
+            userId: app.worker.userId,
+            title: 'Tin tuyển dụng đã đóng',
+            content: `Tin tuyển dụng "${job.title}" đã ngừng nhận hồ sơ hoặc đã tuyển đủ nhân sự. Hồ sơ của bạn đã được đóng lại.`,
+            type: 'APPLICATION_REJECTED',
+            referenceType: 'APPLICATION',
+            referenceId: app.id,
+          })),
+        });
+      }
+
+      return {
+        ...closedJob,
+        closedPendingApplicationsCount: pendingApplications.length,
+      };
     });
   }
 
@@ -1184,71 +1411,86 @@ export class JobsService {
   ) {
     const baseActiveJobLimit = this.getActiveJobLimit(employer);
 
-    return this.prisma.$transaction(
-      async (tx) => {
-        const job = await tx.job.findFirst({
-          where: {
-            id: jobId,
-            employerId: employer.id,
-          },
-        });
-
-        if (!job) {
-          throw new NotFoundException('Không tìm thấy tin tuyển dụng');
-        }
-
-        if (job.status !== requiredStatus) {
-          throw new BadRequestException(
-            requiredStatus === 'DRAFT'
-              ? 'Chỉ tin DRAFT mới có thể được đăng'
-              : 'Chỉ tin CLOSED mới có thể đăng lại',
-          );
-        }
-
-        if (job.deadline && job.deadline <= new Date()) {
-          throw new BadRequestException(
-            requiredStatus === 'DRAFT'
-              ? 'Hạn ứng tuyển đã hết'
-              : 'Hãy cập nhật hạn ứng tuyển mới trước khi đăng lại',
-          );
-        }
-
-        const unsafeReason = this.detectUnsafeJobContent(
-          job.title,
-          job.description,
-          job.requirements,
-          job.benefits,
-        );
-        if (unsafeReason) {
-          throw new BadRequestException(
-            `Không thể đăng tin do phát hiện ${unsafeReason}. Vui lòng chỉnh sửa nội dung trước khi đăng.`,
-          );
-        }
-
-        const activeJobCount = await tx.job.count({
-          where: {
-            employerId: employer.id,
-            status: { in: ['PUBLISHED', 'FULL'] },
-          },
-        });
-
-        if (activeJobCount >= baseActiveJobLimit) {
-          throw new BadRequestException({
-            code: 'EMPLOYER_ACTIVE_JOB_LIMIT',
-            message:
-              'Bạn đã đạt giới hạn tin đang hiển thị. Hãy hoàn tất xác minh tài khoản để đăng thêm tin.',
-            activeJobLimit: baseActiveJobLimit,
-            verificationRequired: true,
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          const job = await tx.job.findFirst({
+            where: {
+              id: jobId,
+              employerId: employer.id,
+            },
           });
-        }
 
-        return tx.job.update({
-          where: { id: jobId },
-          data: { status: 'PUBLISHED' },
-        });
-      },
-      { isolationLevel: 'Serializable' },
-    );
+          if (!job) {
+            throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+          }
+
+          if (job.status !== requiredStatus) {
+            throw new BadRequestException(
+              requiredStatus === 'DRAFT'
+                ? 'Chỉ tin DRAFT mới có thể được đăng'
+                : 'Chỉ tin CLOSED mới có thể đăng lại',
+            );
+          }
+
+          if (job.deadline && job.deadline <= new Date()) {
+            throw new BadRequestException(
+              requiredStatus === 'DRAFT'
+                ? 'Hạn ứng tuyển đã hết'
+                : 'Hãy cập nhật hạn ứng tuyển mới trước khi đăng lại',
+            );
+          }
+
+          const unsafeReason = this.detectUnsafeJobContent(
+            job.title,
+            job.description,
+            job.requirements,
+            job.benefits,
+          );
+          if (unsafeReason) {
+            throw new BadRequestException(
+              `Không thể đăng tin do phát hiện ${unsafeReason}. Vui lòng chỉnh sửa nội dung trước khi đăng.`,
+            );
+          }
+
+          if (job.acceptedCount >= job.headcount) {
+            throw new BadRequestException(
+              'Tin tuyển dụng đã tuyển đủ chỉ tiêu. Vui lòng tăng số lượng cần tuyển trước khi đăng lại.',
+            );
+          }
+
+          const activeJobCount = await tx.job.count({
+            where: {
+              employerId: employer.id,
+              status: { in: ['PUBLISHED', 'FULL'] },
+            },
+          });
+
+          if (activeJobCount >= baseActiveJobLimit) {
+            throw new BadRequestException({
+              code: 'EMPLOYER_ACTIVE_JOB_LIMIT',
+              message:
+                'Bạn đã đạt giới hạn tin đang hiển thị. Hãy hoàn tất xác minh tài khoản để đăng thêm tin.',
+              activeJobLimit: baseActiveJobLimit,
+              verificationRequired: true,
+            });
+          }
+
+          return tx.job.update({
+            where: { id: jobId },
+            data: { status: 'PUBLISHED' },
+          });
+        },
+        { isolationLevel: 'Serializable' },
+      );
+    } catch (error: any) {
+      if (error?.code === 'P2034') {
+        throw new BadRequestException(
+          'Hệ thống đang xử lý đồng thời yêu cầu đăng tin khác, vui lòng thử lại',
+        );
+      }
+      throw error;
+    }
   }
 
   // =====================================================
@@ -1458,21 +1700,21 @@ export class JobsService {
       });
     }
 
+    const employerWhere: Record<string, any> = {
+      user: { status: 'ACTIVE' },
+    };
+    if (dto.employerType) {
+      employerWhere.employerType = dto.employerType;
+    }
+
     const jobs = await this.prisma.job.findMany({
       where: {
         status: { in: ['PUBLISHED', 'FULL'] },
+        employer: employerWhere,
 
         ...(dto.categoryId
           ? {
               categoryId: dto.categoryId,
-            }
-          : {}),
-
-        ...(dto.employerType
-          ? {
-              employer: {
-                employerType: dto.employerType,
-              },
             }
           : {}),
 
@@ -1665,6 +1907,9 @@ export class JobsService {
       where: {
         id: jobId,
         status: { in: ['PUBLISHED', 'FULL'] },
+        employer: {
+          user: { status: 'ACTIVE' },
+        },
         OR: [
           {
             deadline: null,
@@ -1728,12 +1973,17 @@ export class JobsService {
     reason: string,
     description?: string,
   ) {
-    const cleanReason = reason?.trim();
+    const cleanReason = typeof reason === 'string' ? reason.trim() : '';
     if (!cleanReason) {
       throw new BadRequestException(
         'Vui lòng chọn lý do báo cáo tin tuyển dụng',
       );
     }
+
+    const cleanDescription =
+      typeof description === 'string' && description.trim()
+        ? description.trim()
+        : null;
 
     const job = await this.prisma.job.findUnique({
       where: { id: jobId },
@@ -1776,7 +2026,7 @@ export class JobsService {
           targetType: 'JOB',
           targetId: jobId,
           reason: cleanReason,
-          description: description?.trim() || null,
+          description: cleanDescription,
         },
       });
 
@@ -1789,16 +2039,22 @@ export class JobsService {
       });
 
       let autoHidden = false;
-      if (activeReportsCount >= 3 && job.status === 'PUBLISHED') {
-        await tx.job.update({
-          where: { id: jobId },
+      if (
+        activeReportsCount >= 3 &&
+        (job.status === 'PUBLISHED' || job.status === 'FULL')
+      ) {
+        const hiddenResult = await tx.job.updateMany({
+          where: {
+            id: jobId,
+            status: { in: ['PUBLISHED', 'FULL'] },
+          },
           data: {
             status: 'HIDDEN',
             moderationReason:
               'Tự động tạm ẩn do nhận nhiều báo cáo vi phạm từ người lao động',
           },
         });
-        autoHidden = true;
+        autoHidden = hiddenResult.count > 0;
       }
 
       return {
@@ -1818,7 +2074,7 @@ export class JobsService {
   async parseQuickJobPrompt(userId: string, prompt: string) {
     const employer = await this.getEmployer(userId);
 
-    if (!prompt || prompt.trim().length < 5) {
+    if (typeof prompt !== 'string' || prompt.trim().length < 5) {
       throw new BadRequestException(
         'Vui lòng nhập mô tả công việc ngắn gọn (ít nhất 5 ký tự)',
       );

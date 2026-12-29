@@ -26,7 +26,8 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
   List<WorkAppointment> _appointments = [];
   bool _loading = true;
   String? _error;
-  String? _busyId;
+  final Set<String> _busyIds = <String>{};
+  int _loadRequestId = 0;
 
   late DateTime _weekStart;
   DateTime? _selectedDay;
@@ -70,6 +71,25 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
     return map[d.weekday] ?? 'MONDAY';
   }
 
+  int? _parseTimeMinutes(String? raw) {
+    final value = raw?.trim();
+    if (value == null || !value.contains(':')) return null;
+    final parts = value.split(':');
+    final h = int.tryParse(parts[0]);
+    final m = parts.length > 1 ? int.tryParse(parts[1]) : 0;
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return null;
+    }
+    return h * 60 + m;
+  }
+
+  int _startMinutes(WorkAppointment item) {
+    final parsed = _parseTimeMinutes(item.startTime);
+    if (parsed != null) return parsed;
+    final local = item.appointmentDate.toLocal();
+    return local.hour * 60 + local.minute;
+  }
+
   bool _matchesDay(WorkAppointment item, DateTime day) {
     final apptDate = _dateOnly(item.appointmentDate.toLocal());
     if (_isSameDate(apptDate, day)) return true;
@@ -92,38 +112,54 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
     return false;
   }
 
+  DateTime? _nextOccurrence(
+      WorkAppointment item,
+      DateTime today,
+      DateTime now,
+      ) {
+    final apptDate = _dateOnly(item.appointmentDate.toLocal());
+    final nowMinutes = now.hour * 60 + now.minute;
+
+    bool hasEndedToday() {
+      final start = _parseTimeMinutes(item.startTime);
+      final end = _parseTimeMinutes(item.endTime);
+      if (start == null || end == null || end <= start) return false;
+      return nowMinutes >= end;
+    }
+
+    if (item.workDays.isEmpty) {
+      if (apptDate.isBefore(today)) return null;
+      if (_isSameDate(apptDate, today) && hasEndedToday()) return null;
+      return apptDate;
+    }
+
+    final searchStart = apptDate.isAfter(today) ? apptDate : today;
+    for (int offset = 0; offset < 8; offset++) {
+      final d = searchStart.add(Duration(days: offset));
+      if (!item.workDays.contains(_weekdayCode(d))) continue;
+      if (_isSameDate(d, today) && hasEndedToday()) continue;
+      return d;
+    }
+    return null;
+  }
+
   (WorkAppointment, DateTime)? _findNextShift(
       List<WorkAppointment> upcoming,
       DateTime today,
+      DateTime now,
       ) {
     WorkAppointment? bestAppt;
     DateTime? bestDate;
 
     for (final item in upcoming) {
       if (!item.isConfirmed) continue;
-      final apptDate = _dateOnly(item.appointmentDate.toLocal());
-      DateTime? candidate;
-
-      if (item.workDays.isEmpty) {
-        if (!apptDate.isBefore(today)) {
-          candidate = apptDate;
-        }
-      } else {
-        for (int offset = 0; offset < 14; offset++) {
-          final d = today.add(Duration(days: offset));
-          if (!d.isBefore(apptDate) &&
-              item.workDays.contains(_weekdayCode(d))) {
-            candidate = d;
-            break;
-          }
-        }
-      }
+      final candidate = _nextOccurrence(item, today, now);
 
       if (candidate != null) {
         if (bestDate == null ||
             candidate.isBefore(bestDate) ||
             (_isSameDate(candidate, bestDate) &&
-                item.appointmentDate.isBefore(bestAppt!.appointmentDate))) {
+                _startMinutes(item) < _startMinutes(bestAppt!))) {
           bestDate = candidate;
           bestAppt = item;
         }
@@ -135,6 +171,7 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
   }
 
   Future<void> _loadAppointments() async {
+    final requestId = ++_loadRequestId;
     setState(() {
       _loading = true;
       _error = null;
@@ -143,14 +180,16 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
     try {
       final appointments = await _service.getMyAppointments();
       appointments.sort((a, b) => a.appointmentDate.compareTo(b.appointmentDate));
-      if (!mounted) return;
+      if (!mounted || requestId != _loadRequestId) return;
       setState(() => _appointments = appointments);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || requestId != _loadRequestId) return;
       setState(() => _error = 'Không thể tải lịch làm việc. Vui lòng thử lại.');
       debugPrint('Không thể tải lịch làm việc: $error');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && requestId == _loadRequestId) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -158,7 +197,10 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
       WorkAppointment appointment, {
         bool ignoreConflict = false,
       }) async {
-    setState(() => _busyId = appointment.id);
+    if (!ignoreConflict && _busyIds.contains(appointment.id)) return;
+    setState(() => _busyIds.add(appointment.id));
+    var retryIgnoreConflict = false;
+
     try {
       await _service.confirm(
         appointment.id,
@@ -169,14 +211,12 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
         _showMessage('Đã xác nhận lịch nhận việc.');
       }
     } on DioException catch (error) {
-      if (error.response?.statusCode == 409 &&
-          _conflictsFrom(error.response?.data).isNotEmpty) {
+      final conflicts = _conflictsFrom(error.response?.data);
+      if (!ignoreConflict &&
+          error.response?.statusCode == 409 &&
+          conflicts.isNotEmpty) {
         if (!mounted) return;
-        final conflicts = _conflictsFrom(error.response?.data);
-        final proceed = await _showConflictDialog(conflicts);
-        if (proceed && mounted) {
-          await _confirm(appointment, ignoreConflict: true);
-        }
+        retryIgnoreConflict = await _showConflictDialog(conflicts);
       } else {
         if (mounted) {
           _showMessage(_apiErrorMessage(error, 'Không thể xác nhận lịch.'));
@@ -186,11 +226,19 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
       debugPrint('Không thể xác nhận lịch: $error');
       if (mounted) _showMessage('Không thể xác nhận lịch. Vui lòng thử lại.');
     } finally {
-      if (mounted) setState(() => _busyId = null);
+      if (mounted) {
+        setState(() => _busyIds.remove(appointment.id));
+      }
+    }
+
+    if (retryIgnoreConflict && mounted) {
+      await _confirm(appointment, ignoreConflict: true);
     }
   }
 
   Future<void> _decline(WorkAppointment appointment) async {
+    if (_busyIds.contains(appointment.id)) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -217,9 +265,10 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    if (_busyIds.contains(appointment.id)) return;
 
-    setState(() => _busyId = appointment.id);
+    setState(() => _busyIds.add(appointment.id));
     try {
       await _service.decline(appointment.id);
       await _loadAppointments();
@@ -232,7 +281,9 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
       debugPrint('Không thể từ chối lịch: $error');
       if (mounted) _showMessage('Không thể từ chối lịch. Vui lòng thử lại.');
     } finally {
-      if (mounted) setState(() => _busyId = null);
+      if (mounted) {
+        setState(() => _busyIds.remove(appointment.id));
+      }
     }
   }
 
@@ -249,10 +300,13 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
       {'api': '1', 'query': query},
     );
 
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else {
-      _showMessage('Không thể mở ứng dụng bản đồ.');
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        _showMessage('Không thể mở ứng dụng bản đồ.');
+      }
+    } catch (_) {
+      if (mounted) _showMessage('Không thể mở ứng dụng bản đồ.');
     }
   }
 
@@ -260,6 +314,7 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
     final text = rawLocation.trim();
     if (text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
     _showMessage('Đã sao chép địa chỉ làm việc');
   }
 
@@ -270,7 +325,7 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => _AppointmentDetailSheet(
         appointment: appointment,
-        busy: _busyId == appointment.id,
+        busy: _busyIds.contains(appointment.id),
         onConfirm: () {
           Navigator.pop(sheetContext);
           _confirm(appointment);
@@ -287,588 +342,600 @@ class _WorkerScheduleScreenState extends State<WorkerScheduleScreen> {
 
   Future<bool> _showConflictDialog(
       List<Map<String, dynamic>> conflicts,
-  ) async {
-  final result = await showDialog<bool>(
-  context: context,
-  builder: (dialogContext) => AlertDialog(
-  shape: RoundedRectangleBorder(
-  borderRadius: BorderRadius.circular(20),
-  ),
-  title: const Row(
-  children: [
-  Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706)),
-  SizedBox(width: 8),
-  Expanded(
-  child: Text(
-  'Lịch làm bị trùng',
-  style: TextStyle(fontWeight: FontWeight.w800),
-  ),
-  ),
-  ],
-  ),
-  content: SizedBox(
-  width: 420,
-  child: SingleChildScrollView(
-  child: Column(
-  mainAxisSize: MainAxisSize.min,
-  crossAxisAlignment: CrossAxisAlignment.start,
-  children: [
-  const Text('Ca mới trùng với lịch bạn đã xác nhận:'),
-  const SizedBox(height: 12),
-  ...conflicts.map(
-  (conflict) => Container(
-  width: double.infinity,
-  margin: const EdgeInsets.only(bottom: 10),
-  padding: const EdgeInsets.all(11),
-  decoration: BoxDecoration(
-  color: const Color(0xFFFFFBEB),
-  borderRadius: BorderRadius.circular(12),
-  border: Border.all(color: const Color(0xFFFDE68A)),
-  ),
-  child: Column(
-  crossAxisAlignment: CrossAxisAlignment.start,
-  children: [
-  Text(
-  '${conflict['jobTitle'] ?? 'Công việc'}'
-  '${_nonEmpty(conflict['companyName']) ? ' • ${conflict['companyName']}' : ''}',
-  style: const TextStyle(
-  fontWeight: FontWeight.w700,
-  fontSize: 13.5,
-  color: Color(0xFF92400E),
-  ),
-  ),
-  const SizedBox(height: 3),
-  Text(
-  '${_dayLabel(conflict['day']?.toString())}, '
-  '${conflict['startTime'] ?? '--:--'} - '
-  '${conflict['endTime'] ?? '--:--'}',
-  style: const TextStyle(
-  fontSize: 12.5,
-  color: Color(0xFF78350F),
-  ),
-  ),
-  ],
-  ),
-  ),
-  ),
-  const Text(
-  'Bạn vẫn có thể xác nhận nếu muốn tiếp tục chịu trách nhiệm cho cả hai lịch.',
-  style: TextStyle(fontSize: 13, height: 1.4),
-  ),
-  ],
-  ),
-  ),
-  ),
-  actions: [
-  TextButton(
-  onPressed: () => Navigator.pop(dialogContext, false),
-  child: const Text('Quay lại'),
-  ),
-  FilledButton(
-  onPressed: () => Navigator.pop(dialogContext, true),
-  child: const Text('Vẫn xác nhận'),
-  ),
-  ],
-  ),
-  );
+      ) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706)),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Lịch làm bị trùng',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Ca mới trùng với lịch bạn đã xác nhận:'),
+                const SizedBox(height: 12),
+                ...conflicts.map(
+                      (conflict) => Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${conflict['jobTitle'] ?? 'Công việc'}'
+                              '${_nonEmpty(conflict['companyName']) ? ' • ${conflict['companyName']}' : ''}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${_dayLabel(conflict['day']?.toString())}, '
+                              '${conflict['startTime'] ?? '--:--'} - '
+                              '${conflict['endTime'] ?? '--:--'}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF78350F),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Text(
+                  'Bạn vẫn có thể xác nhận nếu muốn tiếp tục chịu trách nhiệm cho cả hai lịch.',
+                  style: TextStyle(fontSize: 13, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Quay lại'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Vẫn xác nhận'),
+          ),
+        ],
+      ),
+    );
 
-  return result ?? false;
+    return result ?? false;
   }
 
   List<Map<String, dynamic>> _conflictsFrom(dynamic data) {
-  if (data is! Map || data['conflicts'] is! List) {
-    return const <Map<String, dynamic>>[];
-  }
+    if (data is! Map || data['conflicts'] is! List) {
+      return const <Map<String, dynamic>>[];
+    }
 
-  return (data['conflicts'] as List)
-      .whereType()
-      .map((item) => Map<String, dynamic>.from(item))
-      .toList();
+    return (data['conflicts'] as List)
+        .whereType<Map>()
+        .map(
+          (item) => item.map<String, dynamic>(
+            (k, v) => MapEntry(k.toString(), v),
+      ),
+    )
+        .toList();
   }
 
   String _apiErrorMessage(DioException error, String fallback) {
-  final data = error.response?.data;
-  if (data is Map && data['message'] is String) {
-  return data['message'] as String;
-  }
-  return fallback;
+    final data = error.response?.data;
+    if (data is Map) {
+      final message = data['message'];
+      if (message is String && message.trim().isNotEmpty) {
+        return message;
+      }
+      if (message is List) {
+        final joined = message
+            .whereType<String>()
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .join('\n');
+        if (joined.isNotEmpty) return joined;
+      }
+    }
+    return fallback;
   }
 
   bool _nonEmpty(dynamic value) => value is String && value.isNotEmpty;
 
   void _showMessage(String message) {
-  if (!mounted) return;
-  ScaffoldMessenger.of(context)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(
-  SnackBar(
-  behavior: SnackBarBehavior.floating,
-  shape: RoundedRectangleBorder(
-  borderRadius: BorderRadius.circular(12),
-  ),
-  content: Text(message),
-  ),
-  );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          content: Text(message),
+        ),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
-  final now = DateTime.now();
-  final today = _dateOnly(now);
+    final now = DateTime.now();
+    final today = _dateOnly(now);
 
-  final upcomingList =
-  _appointments.where((item) => _isUpcoming(item, today)).toList();
-  final pendingList =
-  upcomingList.where((item) => item.isPending).toList();
-  final historyList = _appointments
-      .where((item) => !_isUpcoming(item, today))
-      .toList()
-      .reversed
-      .toList();
+    final upcomingList =
+    _appointments.where((item) => _isUpcoming(item, today)).toList();
+    final pendingList = upcomingList.where((item) => item.isPending).toList();
+    final historyList = _appointments
+        .where((item) => !_isUpcoming(item, today))
+        .toList()
+        .reversed
+        .toList();
 
-  final nextShift = _findNextShift(upcomingList, today);
+    final nextShift = _findNextShift(upcomingList, today, now);
 
-  List<WorkAppointment> displayedList;
-  if (_selectedDay != null) {
-  displayedList = _appointments
-      .where((item) => _matchesDay(item, _selectedDay!))
-      .toList();
-  } else {
-  displayedList = switch (_activeFilter) {
-  _ScheduleFilter.upcoming => upcomingList,
-  _ScheduleFilter.pending => pendingList,
-  _ScheduleFilter.history => historyList,
-  };
-  }
+    List<WorkAppointment> displayedList;
+    if (_selectedDay != null) {
+      displayedList = _appointments
+          .where((item) => _matchesDay(item, _selectedDay!))
+          .toList();
+    } else {
+      displayedList = switch (_activeFilter) {
+        _ScheduleFilter.upcoming => upcomingList,
+        _ScheduleFilter.pending => pendingList,
+        _ScheduleFilter.history => historyList,
+      };
+    }
 
-  return ColoredBox(
-  color: _bg,
-  child: SafeArea(
-  bottom: false,
-  child: Column(
-  children: [
-  _buildCalendarHeader(
-  today: today,
-  upcomingCount: upcomingList.length,
-  pendingCount: pendingList.length,
-  historyCount: historyList.length,
-  ),
-  Expanded(
-  child: RefreshIndicator(
-  color: _primary,
-  onRefresh: _loadAppointments,
-  child: CustomScrollView(
-  physics: const AlwaysScrollableScrollPhysics(),
-  slivers: [
-  if (_loading && _appointments.isEmpty)
-  const SliverFillRemaining(
-  hasScrollBody: false,
-  child: Center(child: CircularProgressIndicator()),
-  )
-  else if (_error != null && _appointments.isEmpty)
-  SliverFillRemaining(
-  hasScrollBody: false,
-  child: _ScheduleMessage(
-  icon: Icons.cloud_off_outlined,
-  message: _error!,
-  actionLabel: 'Thử lại',
-  onAction: _loadAppointments,
-  ),
-  )
-  else if (_appointments.isEmpty)
-  const SliverFillRemaining(
-  hasScrollBody: false,
-  child: _ScheduleMessage(
-  icon: Icons.event_available_outlined,
-  message: 'Chưa có lịch nhận việc nào.',
-  detail:
-  'Khi nhà tuyển dụng gửi lịch hẹn hoặc chốt ca làm, thông tin sẽ hiển thị tại đây.',
-  ),
-  )
-  else ...[
-  if (_selectedDay == null &&
-  _activeFilter == _ScheduleFilter.upcoming &&
-  nextShift != null)
-  SliverPadding(
-  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-  sliver: SliverToBoxAdapter(
-  child: _NextShiftHeroCard(
-  appointment: nextShift.$1,
-  nextDate: nextShift.$2,
-  today: today,
-  onTap: () => _openAppointmentDetail(nextShift.$1),
-  onDirections: () =>
-  _openDirections(nextShift.$1.location),
-  ),
-  ),
-  ),
-  SliverToBoxAdapter(
-  child: Padding(
-  padding: const EdgeInsets.fromLTRB(18, 12, 16, 8),
-  child: Row(
-  children: [
-  Expanded(
-  child: Text(
-  _selectedDay != null
-  ? 'LỊCH NGÀY ${_formatShortDate(_selectedDay!)}'
-      : switch (_activeFilter) {
-  _ScheduleFilter.upcoming =>
-  'DANH SÁCH CA LÀM (${displayedList.length})',
-  _ScheduleFilter.pending =>
-  'CHỜ XÁC NHẬN (${displayedList.length})',
-  _ScheduleFilter.history =>
-  'LỊCH SỬ (${displayedList.length})',
-  },
-  style: const TextStyle(
-  fontSize: 12,
-  fontWeight: FontWeight.w800,
-  letterSpacing: 0.6,
-  color: Color(0xFF64748B),
-  ),
-  ),
-  ),
-  if (_selectedDay != null)
-  TextButton.icon(
-  onPressed: () =>
-  setState(() => _selectedDay = null),
-  style: TextButton.styleFrom(
-  padding: const EdgeInsets.symmetric(
-  horizontal: 8,
-  vertical: 2,
-  ),
-  minimumSize: Size.zero,
-  tapTargetSize:
-  MaterialTapTargetSize.shrinkWrap,
-  ),
-  icon: const Icon(
-  Icons.filter_alt_off_rounded,
-  size: 15,
-  ),
-  label: const Text(
-  'Xem tất cả',
-  style: TextStyle(
-  fontSize: 12.5,
-  fontWeight: FontWeight.w700,
-  ),
-  ),
-  ),
-  ],
-  ),
-  ),
-  ),
-  if (displayedList.isEmpty)
-  SliverFillRemaining(
-  hasScrollBody: false,
-  child: _ScheduleMessage(
-  icon: Icons.event_busy_outlined,
-  message: _selectedDay != null
-  ? 'Không có lịch làm vào ngày ${_formatShortDate(_selectedDay!)}.'
-      : switch (_activeFilter) {
-  _ScheduleFilter.upcoming =>
-  'Bạn chưa có lịch sắp tới.',
-  _ScheduleFilter.pending =>
-  'Không có lịch nào đang chờ xác nhận.',
-  _ScheduleFilter.history =>
-  'Chưa có lịch sử làm việc.',
-  },
-  detail: _selectedDay != null
-  ? 'Bạn đang rảnh trong ngày này.'
-      : null,
-  ),
-  )
-  else
-  SliverPadding(
-  padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-  sliver: SliverList.separated(
-  itemCount: displayedList.length,
-  separatorBuilder: (context, index) =>
-  const SizedBox(height: 11),
-  itemBuilder: (context, index) {
-  final item = displayedList[index];
-  final isHistory = !_isUpcoming(item, today);
-  return _AppointmentCard(
-  appointment: item,
-  busy: _busyId == item.id,
-  compact: isHistory,
-  onTap: () => _openAppointmentDetail(item),
-  onConfirm: () => _confirm(item),
-  onDecline: () => _decline(item),
-  onDirections: item.location.trim().isNotEmpty
-  ? () => _openDirections(item.location)
-      : null,
-  );
-  },
-  ),
-  ),
-  ],
-  ],
-  ),
-  ),
-  ),
-  ],
-  ),
-  ),
-  );
+    return ColoredBox(
+      color: _bg,
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildCalendarHeader(
+              today: today,
+              upcomingCount: upcomingList.length,
+              pendingCount: pendingList.length,
+              historyCount: historyList.length,
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                color: _primary,
+                onRefresh: _loadAppointments,
+                child: CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    if (_loading && _appointments.isEmpty)
+                      const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (_error != null && _appointments.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: _ScheduleMessage(
+                          icon: Icons.cloud_off_outlined,
+                          message: _error!,
+                          actionLabel: 'Thử lại',
+                          onAction: _loadAppointments,
+                        ),
+                      )
+                    else if (_appointments.isEmpty)
+                        const SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: _ScheduleMessage(
+                            icon: Icons.event_available_outlined,
+                            message: 'Chưa có lịch nhận việc nào.',
+                            detail:
+                            'Khi nhà tuyển dụng gửi lịch hẹn hoặc chốt ca làm, thông tin sẽ hiển thị tại đây.',
+                          ),
+                        )
+                      else ...[
+                          if (_selectedDay == null &&
+                              _activeFilter == _ScheduleFilter.upcoming &&
+                              nextShift != null)
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                              sliver: SliverToBoxAdapter(
+                                child: _NextShiftHeroCard(
+                                  appointment: nextShift.$1,
+                                  nextDate: nextShift.$2,
+                                  today: today,
+                                  onTap: () => _openAppointmentDetail(nextShift.$1),
+                                  onDirections: () =>
+                                      _openDirections(nextShift.$1.location),
+                                ),
+                              ),
+                            ),
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 12, 16, 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _selectedDay != null
+                                          ? 'LỊCH NGÀY ${_formatShortDate(_selectedDay!)}'
+                                          : switch (_activeFilter) {
+                                        _ScheduleFilter.upcoming =>
+                                        'DANH SÁCH CA LÀM (${displayedList.length})',
+                                        _ScheduleFilter.pending =>
+                                        'CHỜ XÁC NHẬN (${displayedList.length})',
+                                        _ScheduleFilter.history =>
+                                        'LỊCH SỬ (${displayedList.length})',
+                                      },
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.6,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                  ),
+                                  if (_selectedDay != null)
+                                    TextButton.icon(
+                                      onPressed: () =>
+                                          setState(() => _selectedDay = null),
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.filter_alt_off_rounded,
+                                        size: 15,
+                                      ),
+                                      label: const Text(
+                                        'Xem tất cả',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (displayedList.isEmpty)
+                            SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: _ScheduleMessage(
+                                icon: Icons.event_busy_outlined,
+                                message: _selectedDay != null
+                                    ? 'Không có lịch làm vào ngày ${_formatShortDate(_selectedDay!)}.'
+                                    : switch (_activeFilter) {
+                                  _ScheduleFilter.upcoming =>
+                                  'Bạn chưa có lịch sắp tới.',
+                                  _ScheduleFilter.pending =>
+                                  'Không có lịch nào đang chờ xác nhận.',
+                                  _ScheduleFilter.history =>
+                                  'Chưa có lịch sử làm việc.',
+                                },
+                                detail: _selectedDay != null
+                                    ? 'Bạn đang rảnh trong ngày này.'
+                                    : null,
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+                              sliver: SliverList.separated(
+                                itemCount: displayedList.length,
+                                separatorBuilder: (context, index) =>
+                                const SizedBox(height: 11),
+                                itemBuilder: (context, index) {
+                                  final item = displayedList[index];
+                                  final isHistory = !_isUpcoming(item, today);
+                                  return _AppointmentCard(
+                                    appointment: item,
+                                    displayDate: _selectedDay ??
+                                        item.appointmentDate.toLocal(),
+                                    busy: _busyIds.contains(item.id),
+                                    compact: isHistory,
+                                    onTap: () => _openAppointmentDetail(item),
+                                    onConfirm: () => _confirm(item),
+                                    onDecline: () => _decline(item),
+                                    onDirections: item.location.trim().isNotEmpty
+                                        ? () => _openDirections(item.location)
+                                        : null,
+                                  );
+                                },
+                              ),
+                            ),
+                        ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildCalendarHeader({
-  required DateTime today,
-  required int upcomingCount,
-  required int pendingCount,
-  required int historyCount,
+    required DateTime today,
+    required int upcomingCount,
+    required int pendingCount,
+    required int historyCount,
   }) {
-  final weekDays = List.generate(
-  7,
-  (index) => _weekStart.add(Duration(days: index)),
-  );
-  final isCurrentWeek = _isSameDate(_weekStart, _startOfWeek(today));
+    final weekDays = List.generate(
+      7,
+          (index) => _weekStart.add(Duration(days: index)),
+    );
+    final isCurrentWeek = _isSameDate(_weekStart, _startOfWeek(today));
 
-  return Container(
-  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-  decoration: const BoxDecoration(
-  color: Colors.white,
-  border: Border(
-  bottom: BorderSide(color: Color(0xFFE8EDF4)),
-  ),
-  ),
-  child: Column(
-  children: [
-  Row(
-  children: [
-  _CircleIconBtn(
-  icon: Icons.chevron_left_rounded,
-  onTap: () => setState(() {
-  _weekStart = _weekStart.subtract(const Duration(days: 7));
-  _selectedDay = null;
-  }),
-  ),
-  const SizedBox(width: 8),
-  Expanded(
-  child: Column(
-  crossAxisAlignment: CrossAxisAlignment.start,
-  children: [
-  Text(
-  'Tháng ${_weekStart.month}/${_weekStart.year}',
-  style: const TextStyle(
-  fontSize: 16,
-  fontWeight: FontWeight.w800,
-  color: Color(0xFF0F172A),
-  ),
-  ),
-  Text(
-  '${_formatShortDate(weekDays.first)} - ${_formatShortDate(weekDays.last)}',
-  style: TextStyle(
-  fontSize: 12,
-  color: Colors.grey.shade600,
-  fontWeight: FontWeight.w500,
-  ),
-  ),
-  ],
-  ),
-  ),
-  if (!isCurrentWeek || _selectedDay != null) ...[
-  TextButton(
-  onPressed: () => setState(() {
-  _weekStart = _startOfWeek(today);
-  _selectedDay = null;
-  }),
-  style: TextButton.styleFrom(
-  backgroundColor: const Color(0xFFEFF6FF),
-  foregroundColor: _primary,
-  padding: const EdgeInsets.symmetric(
-  horizontal: 10,
-  vertical: 6,
-  ),
-  minimumSize: Size.zero,
-  shape: RoundedRectangleBorder(
-  borderRadius: BorderRadius.circular(10),
-  ),
-  ),
-  child: const Text(
-  'Hôm nay',
-  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-  ),
-  ),
-  const SizedBox(width: 6),
-  ],
-  _CircleIconBtn(
-  icon: Icons.chevron_right_rounded,
-  onTap: () => setState(() {
-  _weekStart = _weekStart.add(const Duration(days: 7));
-  _selectedDay = null;
-  }),
-  ),
-  ],
-  ),
-  const SizedBox(height: 12),
-  Row(
-  children: weekDays.map((day) {
-  final isToday = _isSameDate(day, today);
-  final isSelected =
-  _selectedDay != null && _isSameDate(day, _selectedDay!);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          bottom: BorderSide(color: Color(0xFFE8EDF4)),
+        ),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              _CircleIconBtn(
+                icon: Icons.chevron_left_rounded,
+                onTap: () => setState(() {
+                  _weekStart = _weekStart.subtract(const Duration(days: 7));
+                  _selectedDay = null;
+                }),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tháng ${_weekStart.month}/${_weekStart.year}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      '${_formatShortDate(weekDays.first)} - ${_formatShortDate(weekDays.last)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!isCurrentWeek || _selectedDay != null) ...[
+                TextButton(
+                  onPressed: () => setState(() {
+                    _weekStart = _startOfWeek(today);
+                    _selectedDay = null;
+                  }),
+                  style: TextButton.styleFrom(
+                    backgroundColor: const Color(0xFFEFF6FF),
+                    foregroundColor: _primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text(
+                    'Hôm nay',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              _CircleIconBtn(
+                icon: Icons.chevron_right_rounded,
+                onTap: () => setState(() {
+                  _weekStart = _weekStart.add(const Duration(days: 7));
+                  _selectedDay = null;
+                }),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: weekDays.map((day) {
+              final isToday = _isSameDate(day, today);
+              final isSelected =
+                  _selectedDay != null && _isSameDate(day, _selectedDay!);
 
-  bool hasConfirmed = false;
-  bool hasPending = false;
-  for (final item in _appointments) {
-  if (_matchesDay(item, day)) {
-  if (item.isConfirmed) hasConfirmed = true;
-  if (item.isPending) hasPending = true;
-  }
-  }
+              bool hasConfirmed = false;
+              bool hasPending = false;
+              for (final item in _appointments) {
+                if (_matchesDay(item, day)) {
+                  if (item.isConfirmed) hasConfirmed = true;
+                  if (item.isPending) hasPending = true;
+                }
+              }
 
-  final shortDayLabel = switch (day.weekday) {
-  DateTime.monday => 'T2',
-  DateTime.tuesday => 'T3',
-  DateTime.wednesday => 'T4',
-  DateTime.thursday => 'T5',
-  DateTime.friday => 'T6',
-  DateTime.saturday => 'T7',
-  _ => 'CN',
-  };
+              final shortDayLabel = switch (day.weekday) {
+                DateTime.monday => 'T2',
+                DateTime.tuesday => 'T3',
+                DateTime.wednesday => 'T4',
+                DateTime.thursday => 'T5',
+                DateTime.friday => 'T6',
+                DateTime.saturday => 'T7',
+                _ => 'CN',
+              };
 
-  return Expanded(
-  child: GestureDetector(
-  onTap: () => setState(() {
-  if (isSelected) {
-  _selectedDay = null;
-  } else {
-  _selectedDay = day;
-  }
-  }),
-  child: AnimatedContainer(
-  duration: const Duration(milliseconds: 160),
-  margin: const EdgeInsets.symmetric(horizontal: 2.5),
-  padding: const EdgeInsets.symmetric(vertical: 8),
-  decoration: BoxDecoration(
-  color: isSelected
-  ? _primary
-      : (isToday
-  ? const Color(0xFFEFF6FF)
-      : const Color(0xFFF8FAFC)),
-  borderRadius: BorderRadius.circular(13),
-  border: Border.all(
-  color: isSelected
-  ? _primary
-      : (isToday
-  ? const Color(0xFF93C5FD)
-      : const Color(0xFFE2E8F0)),
-  ),
-  ),
-  child: Column(
-  children: [
-  Text(
-  shortDayLabel,
-  style: TextStyle(
-  fontSize: 11,
-  fontWeight: FontWeight.w700,
-  color: isSelected
-  ? Colors.white.withValues(alpha: 0.85)
-      : Colors.grey.shade600,
-  ),
-  ),
-  const SizedBox(height: 4),
-  Text(
-  '${day.day}',
-  style: TextStyle(
-  fontSize: 14.5,
-  fontWeight: FontWeight.w800,
-  color: isSelected
-  ? Colors.white
-      : (isToday
-  ? _primary
-      : const Color(0xFF0F172A)),
-  ),
-  ),
-  const SizedBox(height: 4),
-  SizedBox(
-  height: 6,
-  child: Row(
-  mainAxisAlignment: MainAxisAlignment.center,
-  children: [
-  if (hasConfirmed)
-  Container(
-  width: 5.5,
-  height: 5.5,
-  decoration: BoxDecoration(
-  color: isSelected
-  ? Colors.white
-      : const Color(0xFF16A34A),
-  shape: BoxShape.circle,
-  ),
-  ),
-  if (hasConfirmed && hasPending)
-  const SizedBox(width: 2.5),
-  if (hasPending)
-  Container(
-  width: 5.5,
-  height: 5.5,
-  decoration: BoxDecoration(
-  color: isSelected
-  ? const Color(0xFFFDE68A)
-      : const Color(0xFFF59E0B),
-  shape: BoxShape.circle,
-  ),
-  ),
-  ],
-  ),
-  ),
-  ],
-  ),
-  ),
-  ),
-  );
-  }).toList(),
-  ),
-  const SizedBox(height: 11),
-  SizedBox(
-  width: double.infinity,
-  child: SingleChildScrollView(
-  scrollDirection: Axis.horizontal,
-  child: Row(
-  children: [
-  _FilterChipBtn(
-  label: 'Sắp tới ($upcomingCount)',
-  selected: _selectedDay == null &&
-  _activeFilter == _ScheduleFilter.upcoming,
-  onTap: () => setState(() {
-  _selectedDay = null;
-  _activeFilter = _ScheduleFilter.upcoming;
-  }),
-  ),
-  const SizedBox(width: 8),
-  _FilterChipBtn(
-  label: pendingCount > 0
-  ? 'Chờ xác nhận ($pendingCount)'
-      : 'Chờ xác nhận',
-  selected: _selectedDay == null &&
-  _activeFilter == _ScheduleFilter.pending,
-  highlightDot: pendingCount > 0,
-  onTap: () => setState(() {
-  _selectedDay = null;
-  _activeFilter = _ScheduleFilter.pending;
-  }),
-  ),
-  const SizedBox(width: 8),
-  _FilterChipBtn(
-  label: 'Lịch sử ($historyCount)',
-  selected: _selectedDay == null &&
-  _activeFilter == _ScheduleFilter.history,
-  onTap: () => setState(() {
-  _selectedDay = null;
-  _activeFilter = _ScheduleFilter.history;
-  }),
-  ),
-  ],
-  ),
-  ),
-  ),
-  ],
-  ),
-  );
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() {
+                    _selectedDay = isSelected ? null : day;
+                  }),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? _primary
+                          : (isToday
+                          ? const Color(0xFFEFF6FF)
+                          : const Color(0xFFF8FAFC)),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color: isSelected
+                            ? _primary
+                            : (isToday
+                            ? const Color(0xFF93C5FD)
+                            : const Color(0xFFE2E8F0)),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          shortDayLabel,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: isSelected
+                                ? Colors.white.withValues(alpha: 0.85)
+                                : Colors.grey.shade600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${day.day}',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: isSelected
+                                ? Colors.white
+                                : (isToday
+                                ? _primary
+                                : const Color(0xFF0F172A)),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        SizedBox(
+                          height: 6,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (hasConfirmed)
+                                Container(
+                                  width: 5.5,
+                                  height: 5.5,
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? Colors.white
+                                        : const Color(0xFF16A34A),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              if (hasConfirmed && hasPending)
+                                const SizedBox(width: 2.5),
+                              if (hasPending)
+                                Container(
+                                  width: 5.5,
+                                  height: 5.5,
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFFF59E0B),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 11),
+          SizedBox(
+            width: double.infinity,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _FilterChipBtn(
+                    label: 'Sắp tới ($upcomingCount)',
+                    selected: _selectedDay == null &&
+                        _activeFilter == _ScheduleFilter.upcoming,
+                    onTap: () => setState(() {
+                      _selectedDay = null;
+                      _activeFilter = _ScheduleFilter.upcoming;
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  _FilterChipBtn(
+                    label: pendingCount > 0
+                        ? 'Chờ xác nhận ($pendingCount)'
+                        : 'Chờ xác nhận',
+                    selected: _selectedDay == null &&
+                        _activeFilter == _ScheduleFilter.pending,
+                    highlightDot: pendingCount > 0,
+                    onTap: () => setState(() {
+                      _selectedDay = null;
+                      _activeFilter = _ScheduleFilter.pending;
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  _FilterChipBtn(
+                    label: 'Lịch sử ($historyCount)',
+                    selected: _selectedDay == null &&
+                        _activeFilter == _ScheduleFilter.history,
+                    onTap: () => setState(() {
+                      _selectedDay = null;
+                      _activeFilter = _ScheduleFilter.history;
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   String _formatShortDate(DateTime d) =>
-  '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
 }
 
 // =======================================================
@@ -1088,6 +1155,7 @@ class _NextShiftHeroCard extends StatelessWidget {
 class _AppointmentCard extends StatelessWidget {
   const _AppointmentCard({
     required this.appointment,
+    required this.displayDate,
     this.busy = false,
     this.compact = false,
     this.onTap,
@@ -1097,6 +1165,7 @@ class _AppointmentCard extends StatelessWidget {
   });
 
   final WorkAppointment appointment;
+  final DateTime displayDate;
   final bool busy;
   final bool compact;
   final VoidCallback? onTap;
@@ -1120,9 +1189,8 @@ class _AppointmentCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: pending
-                  ? const Color(0xFFFDE68A)
-                  : const Color(0xFFE8EDF4),
+              color:
+              pending ? const Color(0xFFFDE68A) : const Color(0xFFE8EDF4),
             ),
             boxShadow: const [
               BoxShadow(
@@ -1138,7 +1206,7 @@ class _AppointmentCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _DateBadge(date: appointment.appointmentDate.toLocal()),
+                  _DateBadge(date: displayDate),
                   const SizedBox(width: 13),
                   Expanded(
                     child: Column(
@@ -1199,12 +1267,16 @@ class _AppointmentCard extends StatelessWidget {
                               color: Color(0xFF2563EB),
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              _formatShiftTime(appointment),
-                              style: const TextStyle(
-                                color: Color(0xFF1D4ED8),
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
+                            Expanded(
+                              child: Text(
+                                _formatShiftTime(appointment),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF1D4ED8),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
@@ -1352,236 +1424,261 @@ class _AppointmentDetailSheet extends StatelessWidget {
     final statusColor = _appointmentStatusColor(appointment);
     final hasLocation = appointment.location.trim().isNotEmpty;
 
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.85,
       ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: SafeArea(
+          top: false,
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFCBD5E1),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFCBD5E1),
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(height: 16),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          appointment.jobTitle,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
+              const SizedBox(height: 6),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  appointment.jobTitle,
+                                  style: const TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  appointment.companyName,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              _appointmentStatusLabel(appointment.status),
+                              style: TextStyle(
+                                color: statusColor,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      const SizedBox(height: 14),
+                      _InfoLine(
+                        icon: Icons.calendar_today_rounded,
+                        text: 'Ngày bắt đầu / hẹn: $dateText',
+                      ),
+                      const SizedBox(height: 10),
+                      _InfoLine(
+                        icon: Icons.access_time_rounded,
+                        text: 'Thời gian: ${_formatShiftTime(appointment)}',
+                      ),
+                      if (appointment.workDays.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        _InfoLine(
+                          icon: Icons.repeat_rounded,
+                          text:
+                          'Lịch hàng tuần: ${appointment.workDays.map(_dayLabel).join(', ')}',
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          appointment.companyName,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+                      ],
+                      const SizedBox(height: 10),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.location_on_outlined,
+                            size: 18,
                             color: Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              hasLocation
+                                  ? appointment.location
+                                  : 'Chưa cập nhật địa điểm',
+                              style: const TextStyle(
+                                color: Color(0xFF334155),
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                          if (hasLocation)
+                            IconButton(
+                              onPressed: onCopyLocation,
+                              tooltip: 'Sao chép địa chỉ',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              icon: const Icon(
+                                Icons.copy_rounded,
+                                size: 17,
+                                color: Color(0xFF2563EB),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (appointment.instruction?.trim().isNotEmpty ==
+                          true) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: const Border(
+                              left: BorderSide(
+                                color: Color(0xFF2563EB),
+                                width: 3,
+                              ),
+                            ),
+                          ),
+                          child: Text(
+                            appointment.instruction!.trim(),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF334155),
+                              height: 1.4,
+                            ),
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _appointmentStatusLabel(appointment.status),
-                      style: TextStyle(
-                        color: statusColor,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Divider(height: 1, color: Color(0xFFF1F5F9)),
-              const SizedBox(height: 14),
-              _InfoLine(
-                icon: Icons.calendar_today_rounded,
-                text: 'Ngày bắt đầu / hẹn: $dateText',
-              ),
-              const SizedBox(height: 10),
-              _InfoLine(
-                icon: Icons.access_time_rounded,
-                text: 'Thời gian: ${_formatShiftTime(appointment)}',
-              ),
-              if (appointment.workDays.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                _InfoLine(
-                  icon: Icons.repeat_rounded,
-                  text:
-                  'Lịch hàng tuần: ${appointment.workDays.map(_dayLabel).join(', ')}',
-                ),
-              ],
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.location_on_outlined,
-                    size: 18,
-                    color: Color(0xFF64748B),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      hasLocation
-                          ? appointment.location
-                          : 'Chưa cập nhật địa điểm',
-                      style: const TextStyle(
-                        color: Color(0xFF334155),
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
-                  if (hasLocation)
-                    IconButton(
-                      onPressed: onCopyLocation,
-                      tooltip: 'Sao chép địa chỉ',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: const Icon(
-                        Icons.copy_rounded,
-                        size: 17,
-                        color: Color(0xFF2563EB),
-                      ),
-                    ),
-                ],
-              ),
-              if (appointment.instruction?.trim().isNotEmpty == true) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: const Border(
-                      left: BorderSide(color: Color(0xFF2563EB), width: 3),
-                    ),
-                  ),
-                  child: Text(
-                    appointment.instruction!.trim(),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF334155),
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              if (appointment.isPending) ...[
-                if (hasLocation) ...[
-                  SizedBox(
-                    width: double.infinity,
-                    height: 44,
-                    child: OutlinedButton.icon(
-                      onPressed: onOpenDirections,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF2563EB),
-                        side: const BorderSide(color: Color(0xFFBFDBFE)),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                      const SizedBox(height: 20),
+                      if (appointment.isPending) ...[
+                        if (hasLocation) ...[
+                          SizedBox(
+                            width: double.infinity,
+                            height: 44,
+                            child: OutlinedButton.icon(
+                              onPressed: onOpenDirections,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF2563EB),
+                                side: const BorderSide(
+                                  color: Color(0xFFBFDBFE),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.directions_rounded,
+                                size: 18,
+                              ),
+                              label: const Text(
+                                'Xem đường đi trên Google Maps',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: busy ? null : onDecline,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFDC2626),
+                                  side: const BorderSide(
+                                    color: Color(0xFFFECACA),
+                                  ),
+                                  minimumSize: const Size.fromHeight(46),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Từ chối',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: busy ? null : onConfirm,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF2563EB),
+                                  minimumSize: const Size.fromHeight(46),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Xác nhận lịch',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      icon: const Icon(Icons.directions_rounded, size: 18),
-                      label: const Text(
-                        'Xem đường đi trên Google Maps',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: busy ? null : onDecline,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFDC2626),
-                          side: const BorderSide(color: Color(0xFFFECACA)),
-                          minimumSize: const Size.fromHeight(46),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                      ] else if (hasLocation)
+                        SizedBox(
+                          width: double.infinity,
+                          height: 46,
+                          child: FilledButton.icon(
+                            onPressed: onOpenDirections,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF2563EB),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.directions_rounded,
+                              size: 19,
+                            ),
+                            label: const Text(
+                              'Mở Google Maps chỉ đường',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
                         ),
-                        child: const Text(
-                          'Từ chối',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: busy ? null : onConfirm,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF2563EB),
-                          minimumSize: const Size.fromHeight(46),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        child: const Text(
-                          'Xác nhận lịch',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ] else if (hasLocation)
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: FilledButton.icon(
-                    onPressed: onOpenDirections,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    icon: const Icon(Icons.directions_rounded, size: 19),
-                    label: const Text(
-                      'Mở Google Maps chỉ đường',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
+                    ],
                   ),
                 ),
+              ),
             ],
           ),
         ),
@@ -1642,9 +1739,8 @@ class _FilterChipBtn extends StatelessWidget {
           color: selected ? const Color(0xFF2563EB) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: selected
-                ? const Color(0xFF2563EB)
-                : const Color(0xFFE2E8F0),
+            color:
+            selected ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
           ),
         ),
         child: Row(

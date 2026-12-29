@@ -41,6 +41,35 @@ const VALID_APPLICATION_STATUSES = new Set([
   'COMPLETED',
 ]);
 
+type ActiveApplicationStatus =
+  | 'APPLIED'
+  | 'REVIEWING'
+  | 'SHORTLISTED'
+  | 'WAITLIST';
+
+const TERMINAL_APPLICATION_STATUSES = new Set([
+  'WITHDRAWN',
+  'REJECTED',
+  'AUTO_RELEASED',
+  'NO_SHOW',
+  'COMPLETED',
+]);
+
+const ACCEPTABLE_QUICK_FROM_STATUSES: ActiveApplicationStatus[] = [
+  'APPLIED',
+  'REVIEWING',
+  'SHORTLISTED',
+  'WAITLIST',
+];
+
+const ACCEPTABLE_REVIEW_FROM_STATUSES: ActiveApplicationStatus[] = [
+  'REVIEWING',
+  'SHORTLISTED',
+  'WAITLIST',
+];
+
+const ACTIVE_STATUS_SET = new Set<string>(ACCEPTABLE_QUICK_FROM_STATUSES);
+
 @Injectable()
 export class ApplicationsService {
   constructor(
@@ -132,6 +161,157 @@ export class ApplicationsService {
         Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return Math.round(earthRadiusKm * c * 100) / 100;
+  }
+
+  private async acceptApplicationsAtomic(
+    tx: any,
+    jobId: string,
+    items: Array<{
+      id: string;
+      allowedFrom: readonly ActiveApplicationStatus[];
+      assignedBranchId?: string | null;
+    }>,
+    options: {
+      markReconfirmedNow?: boolean;
+      overrideAssignedBranchId?: string;
+    } = {},
+  ) {
+    if (items.length === 0) {
+      throw new BadRequestException(
+        'Không có đơn ứng tuyển hợp lệ để chấp nhận',
+      );
+    }
+
+    const job = await tx.job.findUnique({
+      where: { id: jobId },
+      select: {
+        id: true,
+        status: true,
+        headcount: true,
+        acceptedCount: true,
+        autoCloseWhenFull: true,
+        requireReconfirm: true,
+      },
+    });
+
+    if (!job) {
+      throw new NotFoundException('Không tìm thấy tin tuyển dụng');
+    }
+
+    if (job.status !== 'PUBLISHED') {
+      throw new BadRequestException(
+        job.status === 'FULL'
+          ? 'Công việc đã tuyển đủ số lượng'
+          : 'Tin tuyển dụng hiện không còn mở để chấp nhận ứng viên',
+      );
+    }
+
+    const remaining = Math.max(0, job.headcount - job.acceptedCount);
+    if (items.length > remaining) {
+      throw new BadRequestException(
+        remaining === 0
+          ? 'Công việc đã tuyển đủ số lượng'
+          : `Số lượng chấp nhận vượt quá chỉ tiêu tuyển dụng còn lại (${remaining} vị trí)`,
+      );
+    }
+
+    // Chiếm slot nguyên tử; transaction chạy đồng thời sẽ chờ row lock rồi đánh giá lại WHERE
+    const claimedJob = await tx.job.updateMany({
+      where: {
+        id: jobId,
+        status: 'PUBLISHED',
+        acceptedCount: { lte: job.headcount - items.length },
+      },
+      data: {
+        acceptedCount: { increment: items.length },
+      },
+    });
+
+    if (claimedJob.count === 0) {
+      throw new BadRequestException(
+        'Công việc vừa tuyển đủ số lượng hoặc đã ngừng mở, vui lòng tải lại trang',
+      );
+    }
+
+    // Đọc lại bản ghi đang giữ row lock để chặn trường hợp updateJob hạ headcount đồng thời
+    const lockedJob = await tx.job.findUnique({
+      where: { id: jobId },
+      select: {
+        status: true,
+        headcount: true,
+        acceptedCount: true,
+        autoCloseWhenFull: true,
+        requireReconfirm: true,
+      },
+    });
+
+    if (!lockedJob || lockedJob.acceptedCount > lockedJob.headcount) {
+      throw new BadRequestException(
+        'Chỉ tiêu tuyển dụng vừa thay đổi và không còn đủ chỗ trống',
+      );
+    }
+
+    const now = new Date();
+    const offerExpiresAt =
+      !options.markReconfirmedNow && lockedJob.requireReconfirm
+        ? new Date(now.getTime() + 2 * 60 * 60 * 1000)
+        : null;
+
+    const branchIncrements = new Map<string, number>();
+
+    for (const item of items) {
+      const finalBranchId =
+        options.overrideAssignedBranchId ?? item.assignedBranchId ?? undefined;
+
+      const updatedApp = await tx.application.updateMany({
+        where: {
+          id: item.id,
+          jobId,
+          status: { in: [...item.allowedFrom] },
+        },
+        data: {
+          status: 'ACCEPTED',
+          waitlistRank: null,
+          offerExpiresAt,
+          reconfirmedAt: options.markReconfirmedNow ? now : null,
+          ...(options.overrideAssignedBranchId
+            ? { assignedBranchId: options.overrideAssignedBranchId }
+            : {}),
+        },
+      });
+
+      if (updatedApp.count === 0) {
+        // Throw để rollback luôn bước cộng acceptedCount ở trên
+        throw new BadRequestException(
+          'Trạng thái đơn ứng tuyển đã thay đổi, vui lòng tải lại trang',
+        );
+      }
+
+      if (finalBranchId) {
+        branchIncrements.set(
+          finalBranchId,
+          (branchIncrements.get(finalBranchId) ?? 0) + 1,
+        );
+      }
+    }
+
+    for (const [branchId, count] of branchIncrements.entries()) {
+      await tx.jobBranch.updateMany({
+        where: { id: branchId, jobId },
+        data: { acceptedCount: { increment: count } },
+      });
+    }
+
+    if (
+      lockedJob.autoCloseWhenFull &&
+      lockedJob.acceptedCount >= lockedJob.headcount &&
+      lockedJob.status === 'PUBLISHED'
+    ) {
+      await tx.job.update({
+        where: { id: jobId },
+        data: { status: 'FULL' },
+      });
+    }
   }
 
   // =====================================================
@@ -412,26 +592,31 @@ export class ApplicationsService {
       throw new NotFoundException('Không tìm thấy đơn ứng tuyển');
     }
 
-    if (
-      application.status !== 'APPLIED' &&
-      application.status !== 'REVIEWING' &&
-      application.status !== 'SHORTLISTED' &&
-      application.status !== 'WAITLIST'
-    ) {
+    if (!ACTIVE_STATUS_SET.has(application.status)) {
       throw new BadRequestException(
         'Chỉ có thể rút đơn khi chưa chốt nhận việc chính thức',
       );
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const updatedApplication = await tx.application.update({
-        where: { id: applicationId },
+      const withdrawResult = await tx.application.updateMany({
+        where: {
+          id: applicationId,
+          workerId: worker.id,
+          status: { in: ACCEPTABLE_QUICK_FROM_STATUSES },
+        },
         data: {
           status: 'WITHDRAWN',
           waitlistRank: null,
           offerExpiresAt: null,
         },
       });
+
+      if (withdrawResult.count === 0) {
+        throw new BadRequestException(
+          'Trạng thái đơn ứng tuyển đã thay đổi, không thể rút đơn',
+        );
+      }
 
       const applicantGroup = await tx.conversation.findFirst({
         where: {
@@ -449,7 +634,7 @@ export class ApplicationsService {
         });
       }
 
-      return updatedApplication;
+      return tx.application.findUnique({ where: { id: applicationId } });
     });
 
     const employer = await this.prisma.employerProfile.findUnique({
@@ -567,42 +752,21 @@ export class ApplicationsService {
       throw new BadRequestException('Suất ưu tiên từ danh sách chờ đã hết hạn');
     }
 
-    if (application.job.acceptedCount >= application.job.headcount) {
-      throw new BadRequestException('Công việc đã tuyển đủ số lượng');
-    }
-
     const updated = await this.prisma.$transaction(async (tx) => {
-      const nextAccepted = application.job.acceptedCount + 1;
-      const shouldFull =
-        application.job.autoCloseWhenFull &&
-        nextAccepted >= application.job.headcount;
-
-      await tx.job.update({
-        where: { id: application.jobId },
-        data: {
-          acceptedCount: nextAccepted,
-          ...(shouldFull ? { status: 'FULL' } : {}),
-        },
-      });
-
-      if (application.assignedBranchId) {
-        await tx.jobBranch.update({
-          where: { id: application.assignedBranchId },
-          data: {
-            acceptedCount: { increment: 1 },
+      await this.acceptApplicationsAtomic(
+        tx,
+        application.jobId,
+        [
+          {
+            id: application.id,
+            allowedFrom: ['WAITLIST'],
+            assignedBranchId: application.assignedBranchId,
           },
-        });
-      }
+        ],
+        { markReconfirmedNow: true },
+      );
 
-      return tx.application.update({
-        where: { id: application.id },
-        data: {
-          status: 'ACCEPTED',
-          waitlistRank: null,
-          offerExpiresAt: null,
-          reconfirmedAt: new Date(),
-        },
-      });
+      return tx.application.findUnique({ where: { id: application.id } });
     });
 
     await this.safeNotify({
@@ -866,6 +1030,12 @@ export class ApplicationsService {
       throw new NotFoundException('Không tìm thấy tin tuyển dụng');
     }
 
+    if (job.status === 'DRAFT' || job.status === 'HIDDEN') {
+      throw new BadRequestException(
+        'Không thể xử lý hồ sơ cho tin nháp hoặc tin đang bị ẩn',
+      );
+    }
+
     if (
       dto.assignedBranchId &&
       !job.branches.some((b) => b.id === dto.assignedBranchId)
@@ -885,15 +1055,9 @@ export class ApplicationsService {
       },
     });
 
-    const terminalStatuses = new Set([
-      'WITHDRAWN',
-      'COMPLETED',
-      'NO_SHOW',
-      'AUTO_RELEASED',
-    ]);
-
+    // Chỉ thao tác trên đơn đang hoạt động (không ghi đè ACCEPTED / REJECTED / terminal)
     const eligible = applications.filter(
-      (app) => !terminalStatuses.has(app.status) && app.status !== dto.action,
+      (app) => ACTIVE_STATUS_SET.has(app.status) && app.status !== dto.action,
     );
 
     if (eligible.length === 0) {
@@ -904,66 +1068,70 @@ export class ApplicationsService {
       };
     }
 
-    const newlyAcceptedCount =
-      dto.action === 'ACCEPTED'
-        ? eligible.filter((app) => app.status !== 'ACCEPTED').length
-        : 0;
+    let updatedApps: typeof eligible = [];
 
-    if (
-      dto.action === 'ACCEPTED' &&
-      job.acceptedCount + newlyAcceptedCount > job.headcount
-    ) {
-      throw new BadRequestException(
-        `Số lượng chấp nhận vượt quá chỉ tiêu tuyển dụng còn lại (${Math.max(0, job.headcount - job.acceptedCount)} vị trí)`,
+    if (dto.action === 'ACCEPTED') {
+      await this.prisma.$transaction(async (tx) => {
+        await this.acceptApplicationsAtomic(
+          tx,
+          jobId,
+          eligible.map((app) => ({
+            id: app.id,
+            allowedFrom: ACCEPTABLE_QUICK_FROM_STATUSES,
+            assignedBranchId: app.assignedBranchId,
+          })),
+          { overrideAssignedBranchId: dto.assignedBranchId },
+        );
+      });
+      updatedApps = eligible;
+    } else {
+      const allowedFrom = ACCEPTABLE_QUICK_FROM_STATUSES.filter(
+        (status) => status !== dto.action,
       );
-    }
 
-    await this.prisma.$transaction(async (tx) => {
-      for (let i = 0; i < eligible.length; i++) {
-        const app = eligible[i];
-        await tx.application.update({
-          where: { id: app.id },
-          data: {
-            status: dto.action,
-            ...(dto.assignedBranchId
-              ? { assignedBranchId: dto.assignedBranchId }
-              : {}),
-            ...(dto.action === 'WAITLIST'
-              ? {
-                  waitlistRank: i + 1,
-                  offerExpiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
-                }
-              : {
-                  waitlistRank: null,
-                  offerExpiresAt: null,
-                }),
-          },
-        });
-      }
+      updatedApps = await this.prisma.$transaction(async (tx) => {
+        let nextRank = 1;
+        if (dto.action === 'WAITLIST') {
+          const maxRank = await tx.application.aggregate({
+            _max: { waitlistRank: true },
+            where: { jobId, status: 'WAITLIST' },
+          });
+          nextRank = (maxRank._max.waitlistRank ?? 0) + 1;
+        }
 
-      if (newlyAcceptedCount > 0) {
-        const nextAccepted = job.acceptedCount + newlyAcceptedCount;
-        const shouldFull =
-          job.autoCloseWhenFull && nextAccepted >= job.headcount;
-
-        await tx.job.update({
-          where: { id: job.id },
-          data: {
-            acceptedCount: nextAccepted,
-            ...(shouldFull ? { status: 'FULL' } : {}),
-          },
-        });
-
-        if (dto.assignedBranchId) {
-          await tx.jobBranch.update({
-            where: { id: dto.assignedBranchId },
+        const changed: typeof eligible = [];
+        for (const app of eligible) {
+          const result = await tx.application.updateMany({
+            where: {
+              id: app.id,
+              jobId,
+              status: { in: allowedFrom },
+            },
             data: {
-              acceptedCount: { increment: newlyAcceptedCount },
+              status: dto.action,
+              ...(dto.assignedBranchId
+                ? { assignedBranchId: dto.assignedBranchId }
+                : {}),
+              ...(dto.action === 'WAITLIST'
+                ? {
+                    waitlistRank: nextRank++,
+                    offerExpiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
+                  }
+                : {
+                    waitlistRank: null,
+                    offerExpiresAt: null,
+                  }),
             },
           });
+
+          if (result.count > 0) {
+            changed.push(app);
+          }
         }
-      }
-    });
+
+        return changed;
+      });
+    }
 
     const actionNotifyMap: Record<
       BulkUpdateApplicationsDto['action'],
@@ -988,7 +1156,7 @@ export class ApplicationsService {
     };
 
     const notify = actionNotifyMap[dto.action];
-    for (const app of eligible) {
+    for (const app of updatedApps) {
       await this.safeNotify({
         userId: app.worker.userId,
         title: notify.title,
@@ -1000,9 +1168,9 @@ export class ApplicationsService {
     }
 
     return {
-      updatedCount: eligible.length,
+      updatedCount: updatedApps.length,
       action: dto.action,
-      applicationIds: eligible.map((a) => a.id),
+      applicationIds: updatedApps.map((a) => a.id),
     };
   }
 
@@ -1110,29 +1278,150 @@ export class ApplicationsService {
     }
 
     if (
-      application.status === 'ACCEPTED' ||
-      application.status === 'REJECTED'
+      TERMINAL_APPLICATION_STATUSES.has(application.status) ||
+      application.status === 'ACCEPTED'
     ) {
       throw new BadRequestException('Đơn ứng tuyển đã có kết quả cuối cùng');
     }
 
-    if (dto.status === 'REVIEWING' && application.status !== 'APPLIED') {
-      throw new BadRequestException('Chỉ đơn APPLIED mới chuyển sang REVIEWING');
-    }
+    const targetStatus = dto.status as string;
+    let updated: Awaited<ReturnType<typeof this.prisma.application.findUnique>>;
 
-    if (
-      (dto.status === 'ACCEPTED' || dto.status === 'REJECTED') &&
-      application.status !== 'REVIEWING'
-    ) {
-      throw new BadRequestException(
-        'Phải chuyển đơn sang REVIEWING trước khi đưa ra kết quả',
-      );
-    }
+    if (targetStatus === 'ACCEPTED') {
+      if (
+        !ACCEPTABLE_REVIEW_FROM_STATUSES.includes(
+          application.status as ActiveApplicationStatus,
+        )
+      ) {
+        throw new BadRequestException(
+          'Phải chuyển đơn sang REVIEWING, SHORTLISTED hoặc WAITLIST trước khi chấp nhận',
+        );
+      }
 
-    const updated = await this.prisma.application.update({
-      where: { id: applicationId },
-      data: { status: dto.status },
-    });
+      updated = await this.prisma.$transaction(async (tx) => {
+        await this.acceptApplicationsAtomic(tx, application.jobId, [
+          {
+            id: application.id,
+            allowedFrom: ACCEPTABLE_REVIEW_FROM_STATUSES,
+            assignedBranchId: application.assignedBranchId,
+          },
+        ]);
+        return tx.application.findUnique({ where: { id: applicationId } });
+      });
+    } else if (targetStatus === 'REJECTED') {
+      if (
+        !ACCEPTABLE_REVIEW_FROM_STATUSES.includes(
+          application.status as ActiveApplicationStatus,
+        )
+      ) {
+        throw new BadRequestException(
+          'Phải chuyển đơn sang REVIEWING, SHORTLISTED hoặc WAITLIST trước khi từ chối',
+        );
+      }
+
+      updated = await this.prisma.$transaction(async (tx) => {
+        const res = await tx.application.updateMany({
+          where: {
+            id: applicationId,
+            status: { in: ACCEPTABLE_REVIEW_FROM_STATUSES },
+          },
+          data: {
+            status: 'REJECTED',
+            waitlistRank: null,
+            offerExpiresAt: null,
+          },
+        });
+        if (res.count === 0) {
+          throw new BadRequestException(
+            'Trạng thái đơn ứng tuyển đã thay đổi, vui lòng tải lại trang',
+          );
+        }
+        return tx.application.findUnique({ where: { id: applicationId } });
+      });
+    } else if (targetStatus === 'REVIEWING') {
+      if (application.status !== 'APPLIED') {
+        throw new BadRequestException(
+          'Chỉ đơn APPLIED mới chuyển sang REVIEWING',
+        );
+      }
+
+      updated = await this.prisma.$transaction(async (tx) => {
+        const res = await tx.application.updateMany({
+          where: { id: applicationId, status: 'APPLIED' },
+          data: { status: 'REVIEWING' },
+        });
+        if (res.count === 0) {
+          throw new BadRequestException(
+            'Trạng thái đơn ứng tuyển đã thay đổi, vui lòng tải lại trang',
+          );
+        }
+        return tx.application.findUnique({ where: { id: applicationId } });
+      });
+    } else if (targetStatus === 'SHORTLISTED') {
+      const allowed: ActiveApplicationStatus[] = [
+        'APPLIED',
+        'REVIEWING',
+        'WAITLIST',
+      ];
+      if (!allowed.includes(application.status as ActiveApplicationStatus)) {
+        throw new BadRequestException(
+          'Không thể chuyển đơn hiện tại sang SHORTLISTED',
+        );
+      }
+
+      updated = await this.prisma.$transaction(async (tx) => {
+        const res = await tx.application.updateMany({
+          where: { id: applicationId, status: { in: allowed } },
+          data: {
+            status: 'SHORTLISTED',
+            waitlistRank: null,
+            offerExpiresAt: null,
+          },
+        });
+        if (res.count === 0) {
+          throw new BadRequestException(
+            'Trạng thái đơn ứng tuyển đã thay đổi, vui lòng tải lại trang',
+          );
+        }
+        return tx.application.findUnique({ where: { id: applicationId } });
+      });
+    } else if (targetStatus === 'WAITLIST') {
+      const allowed: ActiveApplicationStatus[] = [
+        'APPLIED',
+        'REVIEWING',
+        'SHORTLISTED',
+      ];
+      if (!allowed.includes(application.status as ActiveApplicationStatus)) {
+        throw new BadRequestException(
+          'Không thể chuyển đơn hiện tại sang WAITLIST',
+        );
+      }
+
+      updated = await this.prisma.$transaction(async (tx) => {
+        const maxRank = await tx.application.aggregate({
+          _max: { waitlistRank: true },
+          where: { jobId: application.jobId, status: 'WAITLIST' },
+        });
+        const nextRank = (maxRank._max.waitlistRank ?? 0) + 1;
+
+        const res = await tx.application.updateMany({
+          where: { id: applicationId, status: { in: allowed } },
+          data: {
+            status: 'WAITLIST',
+            waitlistRank: nextRank,
+            offerExpiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
+          },
+        });
+        if (res.count === 0) {
+          throw new BadRequestException(
+            'Trạng thái đơn ứng tuyển đã thay đổi, vui lòng tải lại trang',
+          );
+        }
+        return tx.application.findUnique({ where: { id: applicationId } });
+      });
+    } else {
+      throw new BadRequestException('Trạng thái cập nhật không hợp lệ');
+    }
 
     const worker = await this.prisma.workerProfile.findUnique({
       where: { id: application.workerId },
@@ -1144,6 +1433,14 @@ export class ApplicationsService {
         title: 'Hồ sơ đang được xem xét',
         content: `Nhà tuyển dụng đang xem xét hồ sơ của bạn cho "${application.job.title}".`,
       },
+      SHORTLISTED: {
+        title: 'Hồ sơ vào danh sách tiềm năng',
+        content: `Hồ sơ của bạn cho "${application.job.title}" đã được đưa vào danh sách ưu tiên.`,
+      },
+      WAITLIST: {
+        title: 'Bạn đang ở danh sách chờ ưu tiên',
+        content: `Bạn được xếp vào danh sách chờ cho "${application.job.title}". Hãy xác nhận nếu có suất trống.`,
+      },
       ACCEPTED: {
         title: 'Bạn đã được chấp nhận',
         content: `Bạn đã được chấp nhận cho công việc "${application.job.title}".`,
@@ -1154,14 +1451,14 @@ export class ApplicationsService {
       },
     };
 
-    const notification = statusMessages[dto.status];
+    const notification = statusMessages[targetStatus];
 
     if (worker && notification) {
       await this.safeNotify({
         userId: worker.userId,
         title: notification.title,
         content: notification.content,
-        type: `APPLICATION_${dto.status}`,
+        type: `APPLICATION_${targetStatus}`,
         referenceType: 'APPLICATION',
         referenceId: application.id,
       });
@@ -1200,15 +1497,42 @@ export class ApplicationsService {
     }
 
     if (
-      application.status === 'ACCEPTED' ||
-      application.status === 'REJECTED'
+      TERMINAL_APPLICATION_STATUSES.has(application.status) ||
+      application.status === 'ACCEPTED'
     ) {
       throw new BadRequestException('Đơn ứng tuyển đã có kết quả cuối cùng');
     }
 
-    const updated = await this.prisma.application.update({
-      where: { id: applicationId },
-      data: { status: decision },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (decision === 'ACCEPTED') {
+        await this.acceptApplicationsAtomic(tx, application.jobId, [
+          {
+            id: application.id,
+            allowedFrom: ACCEPTABLE_QUICK_FROM_STATUSES,
+            assignedBranchId: application.assignedBranchId,
+          },
+        ]);
+      } else {
+        const res = await tx.application.updateMany({
+          where: {
+            id: applicationId,
+            status: { in: ACCEPTABLE_QUICK_FROM_STATUSES },
+          },
+          data: {
+            status: 'REJECTED',
+            waitlistRank: null,
+            offerExpiresAt: null,
+          },
+        });
+
+        if (res.count === 0) {
+          throw new BadRequestException(
+            'Trạng thái đơn ứng tuyển đã thay đổi, vui lòng tải lại trang',
+          );
+        }
+      }
+
+      return tx.application.findUnique({ where: { id: applicationId } });
     });
 
     const worker = await this.prisma.workerProfile.findUnique({

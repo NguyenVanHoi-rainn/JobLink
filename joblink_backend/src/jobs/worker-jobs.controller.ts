@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -37,8 +38,8 @@ export class WorkerJobsController {
   }
 
   @Get('meta/skills')
-  getSkills() {
-    return this.jobsService.getActiveSkills();
+  getSkills(@Query('categoryId') categoryId?: string) {
+    return this.jobsService.getActiveSkills(categoryId);
   }
 
   // =====================================================
@@ -66,12 +67,23 @@ export class WorkerJobsController {
     id: string,
 
     @Body('accept')
-    accept: boolean,
+    accept: unknown,
   ) {
+    let accepted: boolean;
+    if (typeof accept === 'boolean') {
+      accepted = accept;
+    } else if (accept === 'true') {
+      accepted = true;
+    } else if (accept === 'false') {
+      accepted = false;
+    } else {
+      throw new BadRequestException('Trường accept phải là true hoặc false');
+    }
+
     return this.talentInviteService.respondToInvitation(
       user.sub,
       id,
-      Boolean(accept),
+      accepted,
     );
   }
 

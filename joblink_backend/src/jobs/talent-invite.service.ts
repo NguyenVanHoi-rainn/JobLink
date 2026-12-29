@@ -48,7 +48,6 @@ export class TalentInviteService {
       maxDistanceKm,
       minReliability,
       onlyMatchingSchedule,
-      onlyAvailableNow,
       page = 1,
       limit = 20,
     } = filters;
@@ -81,10 +80,7 @@ export class TalentInviteService {
         status: 'ACTIVE',
       },
       isAvailableNow: true,
-      OR: [
-        { availableUntil: null },
-        { availableUntil: { gt: now } },
-      ],
+      OR: [{ availableUntil: null }, { availableUntil: { gt: now } }],
       receivedInvitations: {
         none: {
           jobId,
@@ -129,10 +125,7 @@ export class TalentInviteService {
           },
         },
       },
-      orderBy: [
-        { isAvailableNow: 'desc' },
-        { reliabilityScore: 'desc' },
-      ],
+      orderBy: [{ isAvailableNow: 'desc' }, { reliabilityScore: 'desc' }],
     });
 
     const jobLat = job.latitude !== null ? Number(job.latitude) : null;
@@ -252,7 +245,15 @@ export class TalentInviteService {
   ) {
     const job = await this.prisma.job.findUnique({
       where: { id: jobId },
-      include: { employer: true },
+      include: {
+        employer: {
+          include: {
+            user: {
+              select: { status: true },
+            },
+          },
+        },
+      },
     });
 
     if (!job) {
@@ -263,10 +264,24 @@ export class TalentInviteService {
       throw new ForbiddenException('Bạn không phải chủ sở hữu công việc này');
     }
 
+    if (job.employer.user.status !== 'ACTIVE') {
+      throw new ForbiddenException(
+        'Tài khoản nhà tuyển dụng hiện không hoạt động',
+      );
+    }
+
     if (job.status !== 'PUBLISHED') {
       throw new BadRequestException(
         'Chỉ có thể gửi lời mời nhận việc cho tin đang tuyển dụng',
       );
+    }
+
+    if (job.deadline && job.deadline <= new Date()) {
+      throw new BadRequestException('Tin tuyển dụng đã hết hạn ứng tuyển');
+    }
+
+    if (job.acceptedCount >= job.headcount) {
+      throw new BadRequestException('Công việc đã tuyển đủ số lượng');
     }
 
     const worker = await this.prisma.workerProfile.findUnique({
@@ -318,8 +333,9 @@ export class TalentInviteService {
     }
 
     const finalMessage =
-      message?.trim() ||
-      `Chào ${worker.fullName || 'bạn'}, ${job.employer.companyName} mời bạn nhận việc "${job.title}" tại ${job.location}. Phản hồi sớm nhé!`;
+      typeof message === 'string' && message.trim()
+        ? message.trim()
+        : `Chào ${worker.fullName || 'bạn'}, ${job.employer.companyName} mời bạn nhận việc "${job.title}" tại ${job.location}. Phản hồi sớm nhé!`;
 
     const invitation = await this.prisma.jobInvitation.create({
       data: {
@@ -441,27 +457,40 @@ export class TalentInviteService {
       );
     }
 
-    if (invitation.expiresAt && invitation.expiresAt < new Date()) {
-      await this.prisma.jobInvitation.update({
-        where: { id: invitationId },
+    const now = new Date();
+    if (invitation.expiresAt && invitation.expiresAt <= now) {
+      await this.prisma.jobInvitation.updateMany({
+        where: {
+          id: invitationId,
+          status: InvitationStatus.PENDING,
+        },
         data: { status: InvitationStatus.EXPIRED },
       });
       throw new BadRequestException('Lời mời nhận việc này đã hết hạn');
     }
 
-    if (accept && invitation.job.status !== 'PUBLISHED') {
-      throw new BadRequestException(
-        'Tin tuyển dụng này đã đóng hoặc không còn nhận người',
-      );
-    }
-
     if (!accept) {
-      const declined = await this.prisma.jobInvitation.update({
-        where: { id: invitationId },
+      const declined = await this.prisma.jobInvitation.updateMany({
+        where: {
+          id: invitationId,
+          workerId: worker.id,
+          status: InvitationStatus.PENDING,
+          expiresAt: { gt: now },
+        },
         data: {
           status: InvitationStatus.DECLINED,
-          respondedAt: new Date(),
+          respondedAt: now,
         },
+      });
+
+      if (declined.count === 0) {
+        throw new BadRequestException(
+          'Lời mời đã được xử lý hoặc đã hết hạn',
+        );
+      }
+
+      const updated = await this.prisma.jobInvitation.findUnique({
+        where: { id: invitationId },
         include: {
           job: {
             select: {
@@ -481,19 +510,174 @@ export class TalentInviteService {
       });
 
       return {
-        ...declined,
+        ...updated,
         applicationId: null,
         conversationId: null,
       };
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const updatedInvitation = await tx.jobInvitation.update({
-        where: { id: invitationId },
+      const txNow = new Date();
+
+      // Khóa lời mời nguyên tử chống bấm đúp
+      const claimedInvite = await tx.jobInvitation.updateMany({
+        where: {
+          id: invitationId,
+          workerId: worker.id,
+          status: InvitationStatus.PENDING,
+          expiresAt: { gt: txNow },
+        },
         data: {
           status: InvitationStatus.ACCEPTED,
-          respondedAt: new Date(),
+          respondedAt: txNow,
         },
+      });
+
+      if (claimedInvite.count === 0) {
+        throw new BadRequestException(
+          'Lời mời đã được xử lý hoặc đã hết hạn',
+        );
+      }
+
+      const currentJob = await tx.job.findUnique({
+        where: { id: invitation.jobId },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          headcount: true,
+          acceptedCount: true,
+          autoCloseWhenFull: true,
+          deadline: true,
+          employer: {
+            select: {
+              userId: true,
+              user: { select: { status: true } },
+            },
+          },
+        },
+      });
+
+      if (!currentJob || currentJob.employer.user.status !== 'ACTIVE') {
+        throw new BadRequestException(
+          'Tin tuyển dụng này đã đóng hoặc không còn nhận người',
+        );
+      }
+
+      if (currentJob.status !== 'PUBLISHED') {
+        throw new BadRequestException(
+          currentJob.status === 'FULL'
+            ? 'Công việc đã tuyển đủ số lượng'
+            : 'Tin tuyển dụng này đã đóng hoặc không còn nhận người',
+        );
+      }
+
+      if (currentJob.deadline && currentJob.deadline <= txNow) {
+        throw new BadRequestException('Tin tuyển dụng đã hết hạn ứng tuyển');
+      }
+
+      const existingApplication = await tx.application.findFirst({
+        where: {
+          jobId: invitation.jobId,
+          workerId: worker.id,
+        },
+      });
+
+      if (existingApplication && existingApplication.status !== 'WITHDRAWN') {
+        throw new BadRequestException(
+          'Bạn đã có đơn ứng tuyển đang xử lý hoặc đã kết thúc cho công việc này',
+        );
+      }
+
+      // Chiếm slot nguyên tử trước khi tạo/cập nhật Application
+      const claimedSlot = await tx.job.updateMany({
+        where: {
+          id: invitation.jobId,
+          status: 'PUBLISHED',
+          acceptedCount: { lt: currentJob.headcount },
+        },
+        data: {
+          acceptedCount: { increment: 1 },
+        },
+      });
+
+      if (claimedSlot.count === 0) {
+        throw new BadRequestException('Công việc đã tuyển đủ số lượng');
+      }
+
+      // Đọc lại bản ghi đang giữ row lock để chặn updateJob hạ headcount đồng thời
+      const lockedJob = await tx.job.findUnique({
+        where: { id: invitation.jobId },
+        select: {
+          status: true,
+          headcount: true,
+          acceptedCount: true,
+          autoCloseWhenFull: true,
+        },
+      });
+
+      if (!lockedJob || lockedJob.acceptedCount > lockedJob.headcount) {
+        throw new BadRequestException('Công việc đã tuyển đủ số lượng');
+      }
+
+      if (
+        lockedJob.autoCloseWhenFull &&
+        lockedJob.acceptedCount >= lockedJob.headcount &&
+        lockedJob.status === 'PUBLISHED'
+      ) {
+        await tx.job.update({
+          where: { id: invitation.jobId },
+          data: { status: 'FULL' },
+        });
+      }
+
+      const application = existingApplication
+        ? await tx.application.update({
+            where: { id: existingApplication.id },
+            data: {
+              status: 'ACCEPTED',
+              waitlistRank: null,
+              offerExpiresAt: null,
+              reconfirmedAt: txNow,
+            },
+          })
+        : await tx.application.create({
+            data: {
+              jobId: invitation.jobId,
+              workerId: worker.id,
+              status: 'ACCEPTED',
+              note: 'Nhận việc qua lời mời trực tiếp từ nhà tuyển dụng',
+              reconfirmedAt: txNow,
+            },
+          });
+
+      const conversation = await tx.conversation.upsert({
+        where: {
+          applicationId: application.id,
+        },
+        update: {},
+        create: {
+          applicationId: application.id,
+          jobId: invitation.jobId,
+          createdBy: currentJob.employer.userId,
+          type: 'PRIVATE',
+          name: currentJob.title,
+        },
+      });
+
+      await tx.conversationMember.createMany({
+        data: [currentJob.employer.userId, worker.userId].map(
+          (memberUserId) => ({
+            conversationId: conversation.id,
+            userId: memberUserId,
+            memberRole: 'MEMBER' as const,
+          }),
+        ),
+        skipDuplicates: true,
+      });
+
+      const updatedInvitation = await tx.jobInvitation.findUnique({
+        where: { id: invitationId },
         include: {
           job: {
             select: {
@@ -510,57 +694,6 @@ export class TalentInviteService {
             },
           },
         },
-      });
-
-      const existingApplication = await tx.application.findFirst({
-        where: {
-          jobId: invitation.jobId,
-          workerId: worker.id,
-        },
-      });
-
-      const application = existingApplication
-        ? await tx.application.update({
-            where: { id: existingApplication.id },
-            data: {
-              status:
-                existingApplication.status === 'WITHDRAWN'
-                  ? 'ACCEPTED'
-                  : existingApplication.status,
-            },
-          })
-        : await tx.application.create({
-            data: {
-              jobId: invitation.jobId,
-              workerId: worker.id,
-              status: 'ACCEPTED',
-              note: 'Nhận việc qua lời mời trực tiếp từ nhà tuyển dụng',
-            },
-          });
-
-      const conversation = await tx.conversation.upsert({
-        where: {
-          applicationId: application.id,
-        },
-        update: {},
-        create: {
-          applicationId: application.id,
-          jobId: invitation.jobId,
-          createdBy: invitation.job.employer.userId,
-          type: 'PRIVATE',
-          name: invitation.job.title,
-        },
-      });
-
-      await tx.conversationMember.createMany({
-        data: [invitation.job.employer.userId, worker.userId].map(
-          (memberUserId) => ({
-            conversationId: conversation.id,
-            userId: memberUserId,
-            memberRole: 'MEMBER' as const,
-          }),
-        ),
-        skipDuplicates: true,
       });
 
       return {
