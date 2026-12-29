@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/constants/api_constants.dart';
 import '../../models/job.dart';
 import '../../services/job_service.dart';
 import 'job_detail_screen.dart';
@@ -16,6 +17,7 @@ class WorkerAssistantScreen extends StatefulWidget {
 
 class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
   static const _primary = Color(0xFF2563EB);
+  static const _background = Color(0xFFF4F7FC);
   static const _suggestions = [
     'Việc làm bán thời gian',
     'Phục vụ ca tối ở TP. Hồ Chí Minh',
@@ -79,7 +81,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
         : priorTurns;
     final history = recentTurns
         .expand(
-          (t) => <Map<String, dynamic>>[
+          (t) => [
         {'role': 'user', 'content': t.question},
         {'role': 'assistant', 'content': t.answer},
       ],
@@ -110,7 +112,8 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
       final rawAnswer = data['answer']?.toString().trim();
       final relaxedSearch = data['relaxedSearch'] == true;
       debugPrint(
-        'Chớp response: intent=$intent, usedLlm=${data['usedLlm']}, relaxed=$relaxedSearch',
+        'Chớp response: intent=$intent, usedLlm=${data['usedLlm']}, '
+            'provider=${data['llmProvider']}, relaxed=$relaxedSearch',
       );
 
       JobSearchResult? result;
@@ -118,9 +121,8 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
 
       if (intent == 'SEARCH_JOBS') {
         final rawResult = data['result'];
-        final rawMap = rawResult is Map
-            ? Map<String, dynamic>.from(rawResult)
-            : null;
+        final rawMap =
+        rawResult is Map ? Map<String, dynamic>.from(rawResult) : null;
         final rawItemsValue = rawMap?['items'];
         final rawItems = rawItemsValue is List ? rawItemsValue : const [];
         final items = rawItems
@@ -228,14 +230,23 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: _background,
       builder: (sheetContext) => SafeArea(
         child: SizedBox(
-          height: MediaQuery.sizeOf(sheetContext).height * 0.78,
+          height: MediaQuery.sizeOf(sheetContext).height * 0.8,
           child: Column(
             children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 42,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 12, 12),
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
                 child: Row(
                   children: [
                     Expanded(
@@ -244,6 +255,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
                         ),
                       ),
                     ),
@@ -256,9 +268,9 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
               ),
               Expanded(
                 child: ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
                   itemCount: result.items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (_, index) => _JobResultTile(
                     job: result.items[index],
                     onTap: () {
@@ -411,7 +423,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     final activeFilterLabels = _formatFilterLabels(_currentFilters);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FB),
+      backgroundColor: _background,
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
@@ -467,7 +479,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
                 ? _buildWelcome()
                 : ListView.builder(
               controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
+              padding: const EdgeInsets.fromLTRB(0, 18, 0, 20),
               itemCount: _turns.length,
               itemBuilder: (context, index) => _buildTurn(_turns[index]),
             ),
@@ -533,139 +545,161 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
   }
 
   Widget _buildTurn(_AssistantTurn turn) {
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final cardListHeight =
+        164.0 + (textScale > 1.0 ? (textScale - 1.0) * 100.0 : 0.0);
+
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.only(bottom: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Align(
-            alignment: Alignment.centerRight,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 310),
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-              decoration: BoxDecoration(
-                color: _primary,
-                borderRadius: BorderRadius.circular(
-                  18,
-                ).copyWith(bottomRight: const Radius.circular(5)),
-              ),
-              child: Text(
-                turn.question,
-                style: const TextStyle(color: Colors.white, height: 1.4),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 310),
+                padding:
+                const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+                decoration: BoxDecoration(
+                  color: _primary,
+                  borderRadius: BorderRadius.circular(18).copyWith(
+                    bottomRight: const Radius.circular(5),
+                  ),
+                ),
+                child: Text(
+                  turn.question,
+                  style: const TextStyle(color: Colors.white, height: 1.4),
+                ),
               ),
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const CircleAvatar(
-                radius: 16,
-                backgroundColor: Color(0xFFE7EEFF),
-                child: Icon(Icons.bolt_rounded, color: _primary, size: 19),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(
-                      18,
-                    ).copyWith(topLeft: const Radius.circular(5)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (turn.loading)
-                        const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: _primary,
-                              ),
-                            ),
-                            SizedBox(width: 9),
-                            Flexible(
-                              child: Text(
-                                'Chớp đang phân tích và tìm việc…',
-                                style: TextStyle(fontSize: 14, height: 1.4),
-                              ),
-                            ),
-                          ],
-                        )
-                      else
-                        Text(
-                          turn.answer,
-                          style: TextStyle(
-                            fontSize: 14,
-                            height: 1.45,
-                            color: turn.isError
-                                ? const Color(0xFFB91C1C)
-                                : const Color(0xFF0F172A),
-                          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const CircleAvatar(
+                  radius: 16,
+                  backgroundColor: Color(0xFFE7EEFF),
+                  child: Icon(Icons.bolt_rounded, color: _primary, size: 19),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18).copyWith(
+                        topLeft: const Radius.circular(5),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                          const Color(0xFF0F172A).withValues(alpha: 0.03),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
                         ),
-                      if (!turn.loading && turn.relaxedSearch) ...[
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: const Color(0xFFFDE68A),
-                            ),
-                          ),
-                          child: const Text(
-                            'Đã nới lỏng điều kiện để gợi ý việc gần nhất',
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (turn.loading)
+                          const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: _primary,
+                                ),
+                              ),
+                              SizedBox(width: 9),
+                              Flexible(
+                                child: Text(
+                                  'Chớp đang phân tích và tìm việc…',
+                                  style: TextStyle(fontSize: 14, height: 1.4),
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          Text(
+                            turn.answer,
                             style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFFB45309),
+                              fontSize: 14,
+                              height: 1.45,
+                              color: turn.isError
+                                  ? const Color(0xFFB91C1C)
+                                  : const Color(0xFF0F172A),
                             ),
                           ),
-                        ),
-                      ],
-                      if (!turn.loading && turn.filterLabels.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: turn.filterLabels
-                              .map((label) => _FilterBadge(label: label))
-                              .toList(),
-                        ),
-                      ],
-                      if (turn.result case final result?
-                      when result.items.isNotEmpty) ...[
-                        const SizedBox(height: 14),
-                        SizedBox(
-                          height: 164,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: result.items.length,
-                            separatorBuilder: (_, _) =>
-                            const SizedBox(width: 10),
-                            itemBuilder: (context, index) => _JobResultCard(
-                              job: result.items[index],
-                              onTap: () => _openJob(result.items[index]),
+                        if (!turn.loading && turn.relaxedSearch) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: const Color(0xFFFDE68A),
+                              ),
+                            ),
+                            child: const Text(
+                              'Đã nới lỏng điều kiện để gợi ý việc gần nhất',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFB45309),
+                              ),
                             ),
                           ),
-                        ),
+                        ],
+                        if (!turn.loading && turn.filterLabels.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: turn.filterLabels
+                                .map((label) => _FilterBadge(label: label))
+                                .toList(),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          // Tách carousel thẻ job ra ngoài bong bóng trắng để nổi bật và cuộn rộng hơn
+          if (turn.result case final result? when result.items.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: cardListHeight,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
+                ),
+                itemCount: result.items.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (context, index) => _JobResultCard(
+                  job: result.items[index],
+                  onTap: () => _openJob(result.items[index]),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -675,9 +709,9 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFF),
-        border: Border(top: BorderSide(color: Colors.grey.shade200)),
+      decoration: const BoxDecoration(
+        color: Color(0xFFF8FAFF),
+        border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
       ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -699,7 +733,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
               ),
               icon: const Icon(Icons.close_rounded, size: 14),
               label: const Text(
-                'Xóa nhớ lọc',
+                'Xóa bộ lọc',
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
               ),
             ),
@@ -712,9 +746,9 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
   Widget _buildPinnedResults(JobSearchResult result) {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      decoration: BoxDecoration(
+      decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: Colors.grey.shade200)),
+        border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
       ),
       child: Row(
         children: [
@@ -758,7 +792,7 @@ class _WorkerAssistantScreenState extends State<WorkerAssistantScreen> {
                 decoration: InputDecoration(
                   hintText: 'Hỏi Chớp về công việc hoặc mẹo CV…',
                   filled: true,
-                  fillColor: const Color(0xFFF5F7FB),
+                  fillColor: _background,
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 12,
@@ -835,9 +869,12 @@ class _SuggestionChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
@@ -859,6 +896,109 @@ class _SuggestionChip extends StatelessWidget {
   }
 }
 
+class _CompanyMiniLogo extends StatelessWidget {
+  const _CompanyMiniLogo({
+    this.imageUrl,
+    this.size = 42,
+  });
+
+  final String? imageUrl;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedUrl = ApiConstants.resolveUrl(imageUrl?.trim());
+    if (resolvedUrl != null && resolvedUrl.isNotEmpty) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          color: Colors.white,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.network(
+            resolvedUrl,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => _fallback(),
+          ),
+        ),
+      );
+    }
+    return _fallback();
+  }
+
+  Widget _fallback() {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: const Color(0xFF2563EB).withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.business_center_rounded,
+        color: const Color(0xFF2563EB),
+        size: size * 0.52,
+      ),
+    );
+  }
+}
+
+class _MiniTag extends StatelessWidget {
+  const _MiniTag({
+    required this.text,
+    required this.backgroundColor,
+    required this.textColor,
+    this.borderColor,
+    this.icon,
+  });
+
+  final String text;
+  final Color backgroundColor;
+  final Color textColor;
+  final Color? borderColor;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(7),
+        border: borderColor != null ? Border.all(color: borderColor!) : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11.5, color: textColor),
+            const SizedBox(width: 3),
+          ],
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: textColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PinnedLocationRow extends StatelessWidget {
   const _PinnedLocationRow({
     required this.location,
@@ -870,7 +1010,10 @@ class _PinnedLocationRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cleanAddress = location?.trim() ?? '';
+    final cleanAddress = (location?.trim() ?? '').replaceFirst(
+      RegExp(r',?\s*Việt Nam$', caseSensitive: false),
+      '',
+    );
     final hasAddress = cleanAddress.isNotEmpty;
     final hasDistance = distanceKm != null;
     final distanceLabel =
@@ -880,10 +1023,11 @@ class _PinnedLocationRow extends StatelessWidget {
       children: [
         Icon(
           Icons.location_on_outlined,
-          size: 14,
-          color: hasDistance ? const Color(0xFF2563EB) : Colors.grey.shade600,
+          size: 14.5,
+          color:
+          hasDistance ? const Color(0xFF2563EB) : const Color(0xFF64748B),
         ),
-        const SizedBox(width: 3),
+        const SizedBox(width: 4),
         Expanded(
           child: Text(
             hasAddress
@@ -891,9 +1035,9 @@ class _PinnedLocationRow extends StatelessWidget {
                 : (distanceLabel ?? 'Chưa cập nhật địa điểm'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              color: Colors.grey.shade700,
+            style: const TextStyle(
+              fontSize: 12,
+              color: Color(0xFF475569),
             ),
           ),
         ),
@@ -929,49 +1073,142 @@ class _JobResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheduleText = job.compactScheduleText;
+
     return SizedBox(
-      width: 245,
-      child: Material(
-        color: const Color(0xFFF8FAFF),
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  job.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  job.employerName ?? 'Nhà tuyển dụng',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                ),
-                const Spacer(),
-                Text(
-                  job.salaryText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF2563EB),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+      width: 264,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _CompanyMiniLogo(
+                        imageUrl: job.employerAvatarUrl,
+                        size: 42,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              job.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    job.employerName ?? 'Nhà tuyển dụng',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ),
+                                if (job.employerVerified) ...[
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    Icons.verified_rounded,
+                                    color: Color(0xFF2563EB),
+                                    size: 14,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 5),
-                _PinnedLocationRow(
-                  location: job.location,
-                  distanceKm: job.distanceKm,
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.monetization_on_outlined,
+                        size: 15,
+                        color: Color(0xFF16A34A),
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          job.salaryText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF15803D),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  _PinnedLocationRow(
+                    location: job.location,
+                    distanceKm: job.distanceKm,
+                  ),
+                  const SizedBox(height: 9),
+                  Row(
+                    children: [
+                      _MiniTag(
+                        text: job.cvText,
+                        backgroundColor: job.cvRequired
+                            ? const Color(0xFFFEF3C7)
+                            : const Color(0xFFEFF6FF),
+                        textColor: job.cvRequired
+                            ? const Color(0xFFB45309)
+                            : const Color(0xFF1D4ED8),
+                      ),
+                      if (scheduleText.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: _MiniTag(
+                            icon: Icons.schedule_rounded,
+                            text: scheduleText,
+                            backgroundColor: const Color(0xFFF8FAFC),
+                            textColor: const Color(0xFF475569),
+                            borderColor: const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -988,43 +1225,139 @@ class _JobResultTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: const Color(0xFFF8FAFF),
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                job.title,
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                job.employerName ?? 'Nhà tuyển dụng',
-                style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                job.salaryText,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF2563EB),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
+    final scheduleText = job.compactScheduleText;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _CompanyMiniLogo(
+                      imageUrl: job.employerAvatarUrl,
+                      size: 46,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            job.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                              height: 1.25,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  job.employerName ?? 'Nhà tuyển dụng',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                              if (job.employerVerified) ...[
+                                const SizedBox(width: 4),
+                                const Icon(
+                                  Icons.verified_rounded,
+                                  color: Color(0xFF2563EB),
+                                  size: 14,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 5),
-              _PinnedLocationRow(
-                location: job.location,
-                distanceKm: job.distanceKm,
-              ),
-            ],
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.monetization_on_outlined,
+                      size: 15.5,
+                      color: Color(0xFF16A34A),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        job.salaryText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF15803D),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                _PinnedLocationRow(
+                  location: job.location,
+                  distanceKm: job.distanceKm,
+                ),
+                const SizedBox(height: 9),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _MiniTag(
+                      text: job.cvText,
+                      backgroundColor: job.cvRequired
+                          ? const Color(0xFFFEF3C7)
+                          : const Color(0xFFEFF6FF),
+                      textColor: job.cvRequired
+                          ? const Color(0xFFB45309)
+                          : const Color(0xFF1D4ED8),
+                    ),
+                    if (scheduleText.isNotEmpty)
+                      _MiniTag(
+                        icon: Icons.schedule_rounded,
+                        text: scheduleText,
+                        backgroundColor: const Color(0xFFF8FAFC),
+                        textColor: const Color(0xFF475569),
+                        borderColor: const Color(0xFFE2E8F0),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

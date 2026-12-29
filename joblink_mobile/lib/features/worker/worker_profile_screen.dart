@@ -39,7 +39,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   final TextEditingController _bioController = TextEditingController();
   final TextEditingController _searchAreaController = TextEditingController();
   final TextEditingController _salaryController = TextEditingController();
-  final TextEditingController _skillSearchController = TextEditingController();
 
   WorkerProfile? _profile;
 
@@ -60,7 +59,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   bool _uploadingAvatar = false;
   bool _togglingAvailable = false;
 
-  String _skillSearch = '';
   String? _error;
 
   @override
@@ -79,7 +77,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     _bioController.dispose();
     _searchAreaController.dispose();
     _salaryController.dispose();
-    _skillSearchController.dispose();
 
     super.dispose();
   }
@@ -393,6 +390,104 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     }
   }
 
+  Future<void> _openMultiSelectSheet({
+    required String title,
+    required String subtitle,
+    required List<WorkerOption> options,
+    required Set<String> targetSet,
+    required bool showSearch,
+  }) async {
+    final result = await showModalBottomSheet<Set<String>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _MultiSelectSheet(
+        title: title,
+        subtitle: subtitle,
+        options: options,
+        initialSelectedIds: targetSet,
+        showSearch: showSearch,
+      ),
+    );
+
+    if (result == null || !mounted) return;
+    setState(() {
+      targetSet
+        ..clear()
+        ..addAll(result);
+    });
+  }
+
+  List<WorkerOption> _resolveSelectedOptions(
+      List<WorkerOption> allOptions,
+      List<WorkerOption> profileFallback,
+      Set<String> selectedIds,
+      ) {
+    final map = <String, WorkerOption>{};
+    for (final item in profileFallback) {
+      map[item.id] = item;
+    }
+    for (final item in allOptions) {
+      map[item.id] = item;
+    }
+
+    final resolved = <WorkerOption>[];
+    for (final id in selectedIds) {
+      final option = map[id];
+      if (option != null) {
+        resolved.add(option);
+      }
+    }
+    return resolved;
+  }
+
+  (TimeOfDay, TimeOfDay) _referenceAvailabilityTime() {
+    for (final day in _days.keys) {
+      final existing = _availability[day];
+      if (existing != null) {
+        return (existing.startTime, existing.endTime);
+      }
+    }
+    return (
+    const TimeOfDay(hour: 8, minute: 0),
+    const TimeOfDay(hour: 17, minute: 0),
+    );
+  }
+
+  void _applyAvailabilityPreset(Iterable<String> dayKeys) {
+    final ref = _referenceAvailabilityTime();
+    setState(() {
+      final updated = <String, _EditableAvailability>{};
+      for (final day in dayKeys) {
+        final existing = _availability[day];
+        updated[day] = _EditableAvailability(
+          dayOfWeek: day,
+          startTime: existing?.startTime ?? ref.$1,
+          endTime: existing?.endTime ?? ref.$2,
+        );
+      }
+      _availability
+        ..clear()
+        ..addAll(updated);
+    });
+  }
+
+  void _syncAllAvailabilityTimes() {
+    final enabledKeys = _days.keys.where(_availability.containsKey).toList();
+    if (enabledKeys.length < 2) return;
+
+    final first = _availability[enabledKeys.first]!;
+    setState(() {
+      for (final key in enabledKeys.skip(1)) {
+        _availability[key]!.startTime = first.startTime;
+        _availability[key]!.endTime = first.endTime;
+      }
+    });
+    _showMessage(
+      'Đã đồng bộ ${_formatTime(first.startTime)} - ${_formatTime(first.endTime)} cho tất cả ngày đã chọn.',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.guestMode) {
@@ -424,22 +519,15 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 120),
         children: [
           _buildHeader(profile),
-
           const SizedBox(height: 16),
-
           _buildAvailableNowCard(profile),
-
           const SizedBox(height: 18),
-
           if (widget.onSwitchToEmployer != null) ...[
             _buildSwitchToEmployerButton(),
             const SizedBox(height: 18),
           ],
-
           _buildAiCard(profile),
-
-          const SizedBox(height: 22),
-
+          const SizedBox(height: 20),
           if (_isEditing) ...[
             _ProfileSection(
               title: 'Thông tin cá nhân',
@@ -467,7 +555,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                   const SizedBox(height: 14),
                   TextField(
                     controller: _bioController,
-                    maxLines: 4,
+                    maxLines: 3,
                     decoration: const InputDecoration(
                       labelText: 'Giới thiệu bản thân',
                       hintText: 'Ví dụ: Sinh viên, có kinh nghiệm bán hàng...',
@@ -478,96 +566,51 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 ],
               ),
             ),
-
-            const SizedBox(height: 18),
-
-            _ProfileSection(
+            const SizedBox(height: 14),
+            _buildCompactPickerSection(
               title: 'Lĩnh vực quan tâm',
+              subtitle: 'AI dùng để ưu tiên loại việc phù hợp.',
               icon: Icons.grid_view_rounded,
-              subtitle: 'AI dùng lĩnh vực để ưu tiên loại công việc phù hợp.',
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _categories.map((category) {
-                  final selected = _selectedCategoryIds.contains(category.id);
-
-                  return FilterChip(
-                    label: Text(category.name),
-                    selected: selected,
-                    onSelected: (value) {
-                      setState(() {
-                        if (value) {
-                          _selectedCategoryIds.add(category.id);
-                        } else {
-                          _selectedCategoryIds.remove(category.id);
-                        }
-                      });
-                    },
-                  );
-                }).toList(),
+              emptyText: 'Chưa chọn lĩnh vực nào.',
+              selectedOptions: _resolveSelectedOptions(
+                _categories,
+                profile.categories,
+                _selectedCategoryIds,
               ),
+              onPick: () => _openMultiSelectSheet(
+                title: 'Chọn lĩnh vực quan tâm',
+                subtitle: 'Chọn một hoặc nhiều lĩnh vực bạn muốn làm.',
+                options: _categories,
+                targetSet: _selectedCategoryIds,
+                showSearch: _categories.length > 8,
+              ),
+              onRemove: (id) {
+                setState(() => _selectedCategoryIds.remove(id));
+              },
             ),
-
-            const SizedBox(height: 18),
-
-            _ProfileSection(
+            const SizedBox(height: 14),
+            _buildCompactPickerSection(
               title: 'Kỹ năng',
-              icon: Icons.psychology_outlined,
               subtitle: 'Chọn những kỹ năng bạn thực sự có.',
-              child: Column(
-                children: [
-                  TextField(
-                    controller: _skillSearchController,
-                    onChanged: (value) {
-                      setState(() {
-                        _skillSearch = value.trim();
-                      });
-                    },
-                    decoration: const InputDecoration(
-                      hintText: 'Tìm kỹ năng...',
-                      prefixIcon: Icon(Icons.search_rounded),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _visibleSkills.map((skill) {
-                        final selected = _selectedSkillIds.contains(skill.id);
-
-                        return FilterChip(
-                          label: Text(skill.name),
-                          selected: selected,
-                          onSelected: (value) {
-                            setState(() {
-                              if (value) {
-                                _selectedSkillIds.add(skill.id);
-                              } else {
-                                _selectedSkillIds.remove(skill.id);
-                              }
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  if (_visibleSkills.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Text(
-                        'Không tìm thấy kỹ năng.',
-                        style: TextStyle(color: Colors.grey.shade600),
-                      ),
-                    ),
-                ],
+              icon: Icons.psychology_outlined,
+              emptyText: 'Chưa chọn kỹ năng nào.',
+              selectedOptions: _resolveSelectedOptions(
+                _skills,
+                profile.skills,
+                _selectedSkillIds,
               ),
+              onPick: () => _openMultiSelectSheet(
+                title: 'Chọn kỹ năng',
+                subtitle: 'Tìm và chạm để thêm kỹ năng vào hồ sơ.',
+                options: _skills,
+                targetSet: _selectedSkillIds,
+                showSearch: true,
+              ),
+              onRemove: (id) {
+                setState(() => _selectedSkillIds.remove(id));
+              },
             ),
-
-            const SizedBox(height: 18),
-
+            const SizedBox(height: 14),
             _ProfileSection(
               title: 'Khu vực muốn làm',
               icon: Icons.location_on_outlined,
@@ -629,9 +672,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 ],
               ),
             ),
-
-            const SizedBox(height: 18),
-
+            const SizedBox(height: 14),
             _ProfileSection(
               title: 'Mức lương mong muốn',
               icon: Icons.payments_outlined,
@@ -682,13 +723,9 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 ],
               ),
             ),
-
-            const SizedBox(height: 18),
-
+            const SizedBox(height: 14),
             _buildAvailabilitySection(),
-
             const SizedBox(height: 18),
-
             SizedBox(
               height: 54,
               child: FilledButton.icon(
@@ -706,7 +743,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 label: Text(_saving ? 'Đang lưu...' : 'Lưu hồ sơ'),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             OutlinedButton(
               onPressed: _saving ? null : _cancelEditing,
               child: const Text('Hủy thay đổi'),
@@ -714,11 +751,75 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           ] else ...[
             _buildOverview(profile),
           ],
-
           const SizedBox(height: 18),
-
           _buildCvSection(profile),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCompactPickerSection({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required String emptyText,
+    required List<WorkerOption> selectedOptions,
+    required VoidCallback onPick,
+    required ValueChanged<String> onRemove,
+  }) {
+    final count = selectedOptions.length;
+
+    return _ProfileSection(
+      title: count > 0 ? '$title ($count)' : title,
+      subtitle: subtitle,
+      icon: icon,
+      contentSpacing: 12,
+      trailing: FilledButton.tonalIcon(
+        onPressed: onPick,
+        style: FilledButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        icon: Icon(
+          count > 0 ? Icons.tune_rounded : Icons.add_rounded,
+          size: 16,
+        ),
+        label: Text(
+          count > 0 ? 'Sửa' : 'Chọn',
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+        ),
+      ),
+      child: selectedOptions.isEmpty
+          ? Text(
+        emptyText,
+        style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+      )
+          : Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: selectedOptions.map((item) {
+          return InputChip(
+            label: Text(
+              item.name,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF1E3A8A),
+              ),
+            ),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: const Color(0xFFEFF6FF),
+            side: const BorderSide(color: Color(0xFFBFDBFE)),
+            deleteIcon: const Icon(Icons.close_rounded, size: 15),
+            deleteIconColor: const Color(0xFF2563EB),
+            onDeleted: () => onRemove(item.id),
+          );
+        }).toList(),
       ),
     );
   }
@@ -1001,6 +1102,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           title: 'Lịch rảnh',
           icon: Icons.calendar_month_outlined,
           subtitle: 'Nhà tuyển dụng có thể tham khảo khung giờ bạn có thể làm.',
+          contentSpacing: 12,
           child: availability.isEmpty
               ? const _ProfileEmptyMessage(
             text:
@@ -1008,36 +1110,55 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           )
               : Column(
             children: availability.map((item) {
-              final day = _days[item.dayOfWeek] ?? item.dayOfWeek;
+              final shortDay =
+                  _dayShortLabels[item.dayOfWeek] ?? item.dayOfWeek;
+              final fullDay = _days[item.dayOfWeek] ?? item.dayOfWeek;
               return Container(
-                margin: const EdgeInsets.only(bottom: 8),
+                margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 11,
+                  horizontal: 10,
+                  vertical: 8,
                 ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.check_circle_outline_rounded,
-                      color: Color(0xFF16A34A),
-                      size: 19,
+                    Container(
+                      width: 34,
+                      height: 26,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDCFCE7),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: Text(
+                        shortDay,
+                        style: const TextStyle(
+                          color: Color(0xFF15803D),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
-                    const SizedBox(width: 9),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        day,
+                        fullDay,
                         style: const TextStyle(
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
                         ),
                       ),
                     ),
                     Text(
                       '${item.startTime} - ${item.endTime}',
-                      style: const TextStyle(color: Color(0xFF475569)),
+                      style: const TextStyle(
+                        color: Color(0xFF334155),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),
@@ -1074,13 +1195,17 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           Align(
             alignment: Alignment.centerLeft,
             child: Wrap(
-              spacing: 7,
-              runSpacing: 7,
+              spacing: 6,
+              runSpacing: 6,
               children: values
                   .map(
                     (value) => Chip(
-                  label: Text(value),
+                  label: Text(
+                    value,
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
                   visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   backgroundColor: const Color(0xFFEFF6FF),
                   side: BorderSide.none,
                 ),
@@ -1307,104 +1432,219 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   }
 
   Widget _buildAvailabilitySection() {
-    return _ProfileSection(
-      title: 'Lịch rảnh',
-      icon: Icons.calendar_month_outlined,
-      subtitle: 'Chọn ngày và khoảng thời gian bạn có thể làm.',
-      child: Column(
-        children: _days.entries.map((entry) {
-          final day = entry.key;
-          final enabled = _availability.containsKey(day);
-          final item = _availability[day];
+    final enabledKeys = _days.keys.where(_availability.containsKey).toList();
 
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.grey.shade200),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        entry.value,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Switch(
-                      value: enabled,
-                      onChanged: (value) {
+    return _ProfileSection(
+      title: enabledKeys.isNotEmpty
+          ? 'Lịch rảnh (${enabledKeys.length} ngày)'
+          : 'Lịch rảnh',
+      icon: Icons.calendar_month_outlined,
+      subtitle: 'Chạm thứ để bật/tắt, sau đó chỉnh khung giờ bên dưới.',
+      contentSpacing: 13,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: _days.keys.map((day) {
+              final selected = _availability.containsKey(day);
+              final shortLabel = _dayShortLabels[day] ?? day;
+
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                  child: Material(
+                    color: selected ? _primary : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
                         setState(() {
-                          if (value) {
+                          if (selected) {
+                            _availability.remove(day);
+                          } else {
+                            final ref = _referenceAvailabilityTime();
                             _availability[day] = _EditableAvailability(
                               dayOfWeek: day,
-                              startTime: const TimeOfDay(hour: 8, minute: 0),
-                              endTime: const TimeOfDay(hour: 17, minute: 0),
+                              startTime: ref.$1,
+                              endTime: ref.$2,
                             );
-                          } else {
-                            _availability.remove(day);
                           }
                         });
                       },
+                      child: Container(
+                        height: 40,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: selected
+                                ? _primary
+                                : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: Text(
+                          shortLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: selected
+                                ? Colors.white
+                                : const Color(0xFF334155),
+                          ),
+                        ),
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-                if (enabled && item != null) ...[
-                  const SizedBox(height: 10),
-                  Row(
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _PresetPillButton(
+                  label: 'T2–T6',
+                  onTap: () => _applyAvailabilityPreset(const [
+                    'MONDAY',
+                    'TUESDAY',
+                    'WEDNESDAY',
+                    'THURSDAY',
+                    'FRIDAY',
+                  ]),
+                ),
+                const SizedBox(width: 6),
+                _PresetPillButton(
+                  label: 'Cuối tuần',
+                  onTap: () =>
+                      _applyAvailabilityPreset(const ['SATURDAY', 'SUNDAY']),
+                ),
+                const SizedBox(width: 6),
+                _PresetPillButton(
+                  label: 'Cả tuần',
+                  onTap: () => _applyAvailabilityPreset(_days.keys),
+                ),
+                if (enabledKeys.length >= 2) ...[
+                  const SizedBox(width: 6),
+                  _PresetPillButton(
+                    label: 'Đồng bộ giờ',
+                    icon: Icons.copy_all_rounded,
+                    tint: _primary,
+                    onTap: _syncAllAvailabilityTimes,
+                  ),
+                ],
+                if (enabledKeys.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  _PresetPillButton(
+                    label: 'Xóa hết',
+                    tint: const Color(0xFFDC2626),
+                    onTap: () => setState(_availability.clear),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (enabledKeys.isEmpty)
+            Text(
+              'Chưa chọn ngày rảnh nào.',
+              style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+            )
+          else
+            Column(
+              children: enabledKeys.map((day) {
+                final item = _availability[day]!;
+                final shortLabel = _dayShortLabels[day] ?? day;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 7),
+                  padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(
                     children: [
+                      Container(
+                        width: 34,
+                        height: 30,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          shortLabel,
+                          style: const TextStyle(
+                            color: _primary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: _TimeButton(
-                          label: 'Bắt đầu',
+                        child: _CompactTimePill(
                           time: item.startTime,
                           onTap: () async {
                             final selected = await showTimePicker(
                               context: context,
                               initialTime: item.startTime,
                             );
-
-                            if (selected == null || !mounted) {
-                              return;
-                            }
-
-                            setState(() {
-                              item.startTime = selected;
-                            });
+                            if (selected == null || !mounted) return;
+                            setState(() => item.startTime = selected);
                           },
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          '–',
+                          style: TextStyle(
+                            color: Color(0xFF64748B),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                       Expanded(
-                        child: _TimeButton(
-                          label: 'Kết thúc',
+                        child: _CompactTimePill(
                           time: item.endTime,
                           onTap: () async {
                             final selected = await showTimePicker(
                               context: context,
                               initialTime: item.endTime,
                             );
-
-                            if (selected == null || !mounted) {
-                              return;
-                            }
-
-                            setState(() {
-                              item.endTime = selected;
-                            });
+                            if (selected == null || !mounted) return;
+                            setState(() => item.endTime = selected);
                           },
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      IconButton(
+                        tooltip: 'Bỏ ngày này',
+                        onPressed: () {
+                          setState(() => _availability.remove(day));
+                        },
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 30,
+                          minHeight: 30,
+                        ),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 17,
+                          color: Color(0xFF94A3B8),
                         ),
                       ),
                     ],
                   ),
-                ],
-              ],
+                );
+              }).toList(),
             ),
-          );
-        }).toList(),
+        ],
       ),
     );
   }
@@ -1417,18 +1657,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
         _showMessage(error.toString().replaceFirst('Exception: ', ''));
       }
     }
-  }
-
-  void _openCvBuilder(WorkerProfile profile) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => CvBuilderSheet(
-        profile: profile,
-        onGenerated: () => _loadData(preserveEdits: _isEditing),
-      ),
-    );
   }
 
   void _openCvAnalyzer(WorkerCv cv, WorkerProfile profile) {
@@ -1487,17 +1715,17 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
   Widget _buildCvSection(WorkerProfile profile) {
     return _ProfileSection(
-      title: 'CV & Trợ lý CV',
+      title: 'CV & Phân tích AI',
       icon: Icons.description_outlined,
       subtitle:
-      'Xem lại CV PDF, tạo CV mẫu tự động từ hồ sơ hoặc dùng AI phân tích kỹ năng.',
+      'Tải CV PDF lên để ứng tuyển, xem lại hoặc dùng AI phân tích kỹ năng.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (profile.cvs.isEmpty)
             const _ProfileEmptyMessage(
               text:
-              'Bạn chưa có CV. Hãy tải PDF lên hoặc bấm "Tạo CV tự động" bên dưới.',
+              'Bạn chưa có CV. Hãy tải file PDF (tối đa 5 MB) để ứng tuyển nhanh và dùng AI phân tích kỹ năng.',
             )
           else
             ...profile.cvs.map(
@@ -1607,51 +1835,25 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
               ),
             ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _uploadingCv ? null : _uploadCv,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 12,
-                    ),
-                  ),
-                  icon: _uploadingCv
-                      ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                      : const Icon(Icons.upload_file_rounded, size: 18),
-                  label: Text(
-                    _uploadingCv ? 'Đang tải...' : 'Tải CV PDF',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+          FilledButton.icon(
+            onPressed: _uploadingCv ? null : _uploadCv,
+            style: FilledButton.styleFrom(
+              backgroundColor: _primary,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            ),
+            icon: _uploadingCv
+                ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () => _openCvBuilder(profile),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 12,
-                    ),
-                  ),
-                  icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                  label: const Text(
-                    'Tạo CV tự động',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ],
+            )
+                : const Icon(Icons.upload_file_rounded, size: 19),
+            label: Text(
+              _uploadingCv ? 'Đang tải CV lên...' : 'Tải CV PDF (tối đa 5 MB)',
+            ),
           ),
         ],
       ),
@@ -1692,18 +1894,6 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
         ),
       ),
     );
-  }
-
-  List<WorkerOption> get _visibleSkills {
-    if (_skillSearch.isEmpty) {
-      return _skills;
-    }
-
-    final keyword = _skillSearch.toLowerCase();
-
-    return _skills.where((skill) {
-      return skill.name.toLowerCase().contains(keyword);
-    }).toList();
   }
 
   String _friendlyError(Object error) {
@@ -1777,6 +1967,263 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   }
 }
 
+class _MultiSelectSheet extends StatefulWidget {
+  const _MultiSelectSheet({
+    required this.title,
+    required this.subtitle,
+    required this.options,
+    required this.initialSelectedIds,
+    required this.showSearch,
+  });
+
+  final String title;
+  final String subtitle;
+  final List<WorkerOption> options;
+  final Set<String> initialSelectedIds;
+  final bool showSearch;
+
+  @override
+  State<_MultiSelectSheet> createState() => _MultiSelectSheetState();
+}
+
+class _MultiSelectSheetState extends State<_MultiSelectSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  late final Set<String> _draft;
+  String _query = '';
+  bool _onlySelected = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _draft = Set<String>.from(widget.initialSelectedIds);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<WorkerOption> get _filteredOptions {
+    final keyword = _query.trim().toLowerCase();
+    return widget.options.where((item) {
+      if (_onlySelected && !_draft.contains(item.id)) return false;
+      if (keyword.isNotEmpty && !item.name.toLowerCase().contains(keyword)) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = _filteredOptions;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.82,
+        ),
+        child: Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.title,
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              widget.subtitle,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_draft.isNotEmpty)
+                        TextButton(
+                          onPressed: () {
+                            setState(() {
+                              _draft.clear();
+                              _onlySelected = false;
+                            });
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC2626),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: const Text(
+                            'Xóa hết',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (widget.showSearch)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                    child: TextField(
+                      controller: _searchController,
+                      onChanged: (value) => setState(() => _query = value),
+                      decoration: InputDecoration(
+                        hintText: 'Tìm nhanh...',
+                        isDense: true,
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: _query.isNotEmpty
+                            ? IconButton(
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        )
+                            : null,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_draft.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                    child: Row(
+                      children: [
+                        ChoiceChip(
+                          label: Text('Tất cả (${widget.options.length})'),
+                          selected: !_onlySelected,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) =>
+                              setState(() => _onlySelected = false),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: Text('Đã chọn (${_draft.length})'),
+                          selected: _onlySelected,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) =>
+                              setState(() => _onlySelected = true),
+                        ),
+                      ],
+                    ),
+                  ),
+                const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                Flexible(
+                  child: visible.isEmpty
+                      ? Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Text(
+                      'Không tìm thấy mục phù hợp.',
+                      style: TextStyle(color: Colors.grey.shade600),
+                    ),
+                  )
+                      : SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: visible.map((item) {
+                          final selected = _draft.contains(item.id);
+                          return FilterChip(
+                            label: Text(item.name),
+                            selected: selected,
+                            visualDensity: VisualDensity.compact,
+                            selectedColor: const Color(0xFFDBEAFE),
+                            checkmarkColor: const Color(0xFF1D4ED8),
+                            onSelected: (value) {
+                              setState(() {
+                                if (value) {
+                                  _draft.add(item.id);
+                                } else {
+                                  _draft.remove(item.id);
+                                }
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+                  decoration: const BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: Color(0xFFF1F5F9)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('Hủy'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton(
+                          onPressed: () => Navigator.pop(context, _draft),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF2563EB),
+                          ),
+                          child: Text(
+                            _draft.isEmpty
+                                ? 'Xong'
+                                : 'Áp dụng (${_draft.length})',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _EditableAvailability {
   final String dayOfWeek;
 
@@ -1800,23 +2247,37 @@ const Map<String, String> _days = {
   'SUNDAY': 'Chủ Nhật',
 };
 
+const Map<String, String> _dayShortLabels = {
+  'MONDAY': 'T2',
+  'TUESDAY': 'T3',
+  'WEDNESDAY': 'T4',
+  'THURSDAY': 'T5',
+  'FRIDAY': 'T6',
+  'SATURDAY': 'T7',
+  'SUNDAY': 'CN',
+};
+
 class _ProfileSection extends StatelessWidget {
   const _ProfileSection({
     required this.title,
     required this.icon,
     required this.child,
     this.subtitle,
+    this.trailing,
+    this.contentSpacing = 16,
   });
 
   final String title;
   final String? subtitle;
   final IconData icon;
   final Widget child;
+  final Widget? trailing;
+  final double contentSpacing;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(17),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
@@ -1828,13 +2289,13 @@ class _ProfileSection extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
                   color: const Color(0xFF2563EB).withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, size: 20, color: const Color(0xFF2563EB)),
+                child: Icon(icon, size: 19, color: const Color(0xFF2563EB)),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1844,12 +2305,12 @@ class _ProfileSection extends StatelessWidget {
                     Text(
                       title,
                       style: const TextStyle(
-                        fontSize: 16,
+                        fontSize: 15.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     if (subtitle != null) ...[
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 1.5),
                       Text(
                         subtitle!,
                         style: TextStyle(
@@ -1861,9 +2322,13 @@ class _ProfileSection extends StatelessWidget {
                   ],
                 ),
               ),
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ],
             ],
           ),
-          const SizedBox(height: 17),
+          SizedBox(height: contentSpacing),
           child,
         ],
       ),
@@ -1936,37 +2401,104 @@ class _ProfileEmptyMessage extends StatelessWidget {
   }
 }
 
-class _TimeButton extends StatelessWidget {
-  const _TimeButton({
-    required this.label,
+class _CompactTimePill extends StatelessWidget {
+  const _CompactTimePill({
     required this.time,
     required this.onTap,
   });
 
-  final String label;
   final TimeOfDay time;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return OutlinedButton(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    final text = '${time.hour.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')}';
+
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFCBD5E1)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(
+                Icons.schedule_rounded,
+                size: 13.5,
+                color: Color(0xFF64748B),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-      child: Column(
-        children: [
-          Text(
-            label,
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+    );
+  }
+}
+
+class _PresetPillButton extends StatelessWidget {
+  const _PresetPillButton({
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.tint,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = tint ?? const Color(0xFF475569);
+
+    return Material(
+      color: tint != null
+          ? tint!.withValues(alpha: 0.08)
+          : const Color(0xFFF1F5F9),
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 13.5, color: color),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 3),
-          Text(
-            '${time.hour.toString().padLeft(2, '0')}:'
-                '${time.minute.toString().padLeft(2, '0')}',
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -10,6 +10,8 @@ class WorkAppointment {
     required this.startTime,
     required this.endTime,
     this.instruction,
+    this.latitude,
+    this.longitude,
   });
 
   final String id;
@@ -22,6 +24,8 @@ class WorkAppointment {
   final String? startTime;
   final String? endTime;
   final String? instruction;
+  final double? latitude;
+  final double? longitude;
 
   bool get isPending => status == 'PENDING';
   bool get isConfirmed => status == 'CONFIRMED';
@@ -30,6 +34,8 @@ class WorkAppointment {
   bool get isCompleted => status == 'COMPLETED';
   bool get isNoShow => status == 'NO_SHOW';
   bool get isUpcoming => appointmentDate.isAfter(DateTime.now());
+
+  bool get hasCoordinates => _isValidCoords(latitude, longitude);
 
   String get formattedDateTime {
     final local = appointmentDate.toLocal();
@@ -56,6 +62,15 @@ class WorkAppointment {
 
     final rawWorkDays = (job['workDays'] ?? json['workDays']) as List?;
 
+    // Ưu tiên cặp tọa độ ghim trên job; fallback sang root json nếu API làm phẳng field
+    final jobLat = _parseDouble(job['latitude'] ?? job['lat']);
+    final jobLng = _parseDouble(job['longitude'] ?? job['lng']);
+    final hasJobCoords = _isValidCoords(jobLat, jobLng);
+
+    final rootLat = _parseDouble(json['latitude'] ?? json['lat']);
+    final rootLng = _parseDouble(json['longitude'] ?? json['lng']);
+    final hasRootCoords = _isValidCoords(rootLat, rootLng);
+
     return WorkAppointment(
       id: json['id']?.toString() ?? '',
       appointmentDate: appointmentDate.toLocal(),
@@ -70,6 +85,8 @@ class WorkAppointment {
       startTime: _timeOfDay(job['startTime'] ?? json['startTime']),
       endTime: _timeOfDay(job['endTime'] ?? json['endTime']),
       instruction: json['instruction']?.toString(),
+      latitude: hasJobCoords ? jobLat : (hasRootCoords ? rootLat : null),
+      longitude: hasJobCoords ? jobLng : (hasRootCoords ? rootLng : null),
     );
   }
 
@@ -78,6 +95,28 @@ class WorkAppointment {
       return Map<String, dynamic>.from(value);
     }
     return const {};
+  }
+
+  static double? _parseDouble(dynamic value) {
+    if (value == null) return null;
+    if (value is num) {
+      final d = value.toDouble();
+      return d.isFinite ? d : null;
+    }
+    if (value is String) {
+      final cleaned = value.trim().replaceAll(',', '.');
+      if (cleaned.isEmpty) return null;
+      final d = double.tryParse(cleaned);
+      return (d != null && d.isFinite) ? d : null;
+    }
+    return null;
+  }
+
+  static bool _isValidCoords(double? lat, double? lng) {
+    if (lat == null || lng == null) return false;
+    if (!lat.isFinite || !lng.isFinite) return false;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+    return !(lat == 0 && lng == 0);
   }
 
   static String? _timeOfDay(dynamic value) {
